@@ -1,0 +1,9 @@
+<!doctype html><meta charset=utf-8><body style="margin:0;background:#222;color:#fff;font:14px sans-serif"><canvas id=c></canvas><pre id=o></pre>
+<script type=module>
+import {World,N,HALF,CELL,SUN} from '/js/world.js';
+const t=performance.now(),w=window.w=new World(),ms=performance.now()-t,c=document.getElementById('c');c.width=c.height=N;const x=c.getContext('2d'),im=x.createImageData(N,N);
+for(let k=0;k<N*N;k++){const l=Math.max(.1,w.NX[k]*SUN[0]+w.NY[k]*SUN[1]+w.NZ[k]*SUN[2])*w.texA[k*4+3]/255+.25,h=w.H[k];let r=120+h*.8,g=110+h*.6,b=60+h*.8;if(Math.abs(w.D[k])<5.6){r=220;g=170;b=110}if(w.W[k]>h){r=40;g=110;b=200}im.data.set([r*l,g*l,b*l,255],k*4)}x.putImageData(im,0,0);
+for(const q of w.trees){x.fillStyle=['#fc3','#f53','#063','#884'][q.k];x.fillRect((q.x+HALF)/CELL-.5,(q.z+HALF)/CELL-.5,1.4,1.4)}for(const q of w.rocks){x.fillStyle='#fff';x.fillRect((q.x+HALF)/CELL,(q.z+HALF)/CELL,1.5,1.5)}
+let g=0;for(let i=0;i<w.L;i++)g=Math.max(g,Math.abs(w.Y[(i+1)%w.L]-w.Y[i]));
+document.getElementById('o').textContent=JSON.stringify({ms:Math.round(ms),L:w.L,trees:w.trees.length,rocks:w.rocks.length,maxGrade:g,minRadius:1/Math.max(...w.curve.map(Math.abs)),y:[Math.min(...w.Y),Math.max(...w.Y)],fords:w.fords.map(f=>[f.s,+(f.level-w.height(f.x,f.z)).toFixed(2)]),gates:w.gates.map(q=>q.s),H:[w.H.reduce((a,b)=>Math.min(a,b)),w.H.reduce((a,b)=>Math.max(a,b))]});
+</script>

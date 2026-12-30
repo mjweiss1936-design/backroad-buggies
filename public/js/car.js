@@ -1,0 +1,182 @@
+// One car's physics: a stiff body on four springs. Runs on the phone of whoever drives it, 120 times a second.
+// The car's own axes: +z is forward, +y is up, +x is the driver's left.
+import * as THREE from 'three';
+import { clamp, lerp, smooth } from './util.js';
+import { PANELS } from './specs.js';
+
+export const G = 10.4, STEP = 1 / 120;
+const V = () => new THREE.Vector3(), n = V(), hp = V(), up = V(), fwd = V(), side = V(), r = V(), vp = V(), f = V(), t1 = V(), t2 = V(), t3 = V(), qi = new THREE.Quaternion(), dq = new THREE.Quaternion();
+export const WHEELS = [[1, 0], [-1, 0], [1, 1], [-1, 1]]; // left/right, front/rear
+
+// How a car's panels take a beating. The same hits give the same wreck on every phone.
+export class Shell {
+  constructor(spec) { this.spec = spec; this.fresh(); }
+  fresh() { this.hp = {}; for (const p of PANELS) this.hp[p[0]] = p[4]; this.gone = new Set(); this.dmg = 0; this.wreck = false; }
+  // hit: { p: [x,y,z] where, d: [x,y,z] the way it was pushed, v: how hard (m/s), h: damage 0..1 }. Returns what falls off.
+  take(hit) {
+    const [w, lo, hi, l] = this.spec.box, off = [], shred = hit.v * Math.sqrt(hit.h / Math.max(.01, harm(hit.v, 1)));
+    this.dmg = Math.min(1, this.dmg + hit.h);
+    for (const [name, x, y, z] of PANELS) {
+      if (this.gone.has(name)) continue;
+      const d = Math.hypot(hit.p[0] - x * w, (hit.p[1] - lerp(lo, hi, y)) * .8, hit.p[2] - z * l), near = 1 - smooth(.5, 2.1 + hit.h, d);
+      this.hp[name] -= hit.h * (near * 1.9 + .22);
+      if (this.hp[name] <= 0) { this.gone.add(name); off.push(name); }
+    }
+    if (this.dmg >= 1 || [0, 1, 2, 3].some(i => this.gone.has('wheel' + i))) this.wreck = true;
+    // a really fast crash rips off nearly everything
+    if (this.wreck && shred > 19) for (const [name] of PANELS) if (!this.gone.has(name)) { const far = Math.sin(hit.v * 91 + name.length * 7 + name.charCodeAt(name.length - 1)); if (far > (shred > 26 ? -.7 : -.1)) { this.gone.add(name); off.push(name); } }
+    return off;
+  }
+}
+export const harm = (v, tough) => v < 3.2 ? 0 : (v - 3.2) ** 2 * .0062 / tough;
+
+export class Car {
+  constructor(world, spec) {
+    this.world = world; this.p = V(); this.v = V(); this.w = V(); this.q = new THREE.Quaternion(); this.set(spec);
+  }
+  set(spec) {
+    this.spec = spec; this.shell = new Shell(spec); this.steer = 0; this.rpm = 0; this.gas = 0; this.hits = []; this.acc = null; this.pull = 0; this.help = 0; this.over = 0; this.slide = 0; this.wet = 0; this.air = 0; this.level = 0;
+    const [w, lo, hi, l] = spec.box, m = spec.m, h = hi - lo;
+    this.I = [m * (h * h + 4 * l * l) / 12 * 1.15, m * (4 * w * w + 4 * l * l) / 12 * 1.1, m * (h * h + 4 * w * w) / 12 * 1.5];
+    this.k = m / 4 * (Math.PI * 2 * spec.freq) ** 2; this.c = 2 * spec.damp * Math.sqrt(this.k * m / 4);
+    this.wheels = WHEELS.map(([sx, rear], i) => ({ i, rear, x: sx * spec.hub[0], y: spec.hub[1] + spec.travel, z: spec.hub[2 + rear], r: rear ? spec.rR : spec.rF, len: spec.travel, last: spec.travel, spin: 0, turn: 0, load: 0, on: false, road: false, slip: 0 }));
+    this.corners = []; for (const x of [-w, w]) for (const y of [lo, hi]) for (const z of [-l, 0, l]) this.corners.push(new THREE.Vector3(x * (y === hi ? .8 : 1), y, z * (y === hi ? .55 : 1)));
+  }
+  // how high the body sits above flat ground when parked
+  get ride() { const s = this.spec; return -s.hub[1] + Math.max(s.rF, s.rR) - G * s.m / 4 / this.k; }
+  put({ x, z, a }) { this.world.normal(x, z, n); this.p.set(x, this.world.height(x, z) + this.ride + .05, z); this.v.set(0, 0, 0); this.w.set(0, 0, 0); this.q.setFromAxisAngle(t1.set(0, 1, 0), a); dq.setFromUnitVectors(t1.set(0, 1, 0), n); this.q.premultiply(dq); this.acc = null; this.over = 0; this.steer = 0; for (const w of this.wheels) w.len = w.last = w.rear ? this.spec.travel - .12 : this.spec.travel - .12; }
+  fresh() { this.shell.fresh(); this.pull = 0; this.hits.length = 0; }
+  forward(out) { return out.set(0, 0, 1).applyQuaternion(this.q); }
+  get speed() { return this.v.length(); }
+
+  // spin added by a push at r (world axes)
+  twist(r, j, out) { out.crossVectors(r, j); qi.copy(this.q).conjugate(); out.applyQuaternion(qi); out.set(out.x / this.I[0], out.y / this.I[1], out.z / this.I[2]); return out.applyQuaternion(this.q); }
+  push(r, j) { this.v.addScaledVector(j, 1 / this.spec.m); this.w.add(this.twist(r, j, t3)); }
+  // The body touches something at r with surface direction n. Returns how hard it was, in m/s.
+  touch(r, n, e, mu, other = null, im = 0) {
+    vp.crossVectors(this.w, r).add(this.v); if (other) vp.sub(other);
+    const vn = vp.dot(n); if (vn >= 0) return 0;
+    const m = this.spec.m, kn = 1 / m + im + t1.copy(this.twist(r, n, t2)).cross(r).dot(n), j = -(1 + e) * vn / kn;
+    f.copy(vp).addScaledVector(n, -vn); const vt = f.length(); if (vt > .01) f.multiplyScalar(-Math.min(mu * j, vt * m * .4) / vt);
+    f.addScaledVector(n, j); this.push(r, f); this.bump(r, n, j / m); return j / m;
+  }
+  // gather one crash out of the many small touches it is made of
+  bump(r, n, dv) {
+    if (dv < .25) return;
+    if (!this.acc) this.acc = { t: 0, v: 0, p: V(), d: V() };
+    const a = this.acc; a.v += dv; a.p.addScaledVector(r, dv); a.d.addScaledVector(n, dv);
+  }
+  settle(dt) {
+    const a = this.acc; if (!a || (a.t += dt) < .07) return; this.acc = null;
+    qi.copy(this.q).conjugate(); const p = a.p.multiplyScalar(1 / a.v).applyQuaternion(qi), v = a.d.length(), d = a.d.normalize().applyQuaternion(qi), h = harm(v, this.spec.tough) * (this.shellHarm ?? 1), R = q => Math.round(q * 100) / 100;
+    const hit = { p: p.toArray().map(R), d: d.toArray().map(R), v: R(v), h: R(h) };
+    if (hit.h > 0 && !this.shell.wreck) { this.pull = clamp(this.pull + (hit.p[0] > 0 ? 1 : -1) * hit.h * .8, -1, 1); hit.off = this.shell.take(hit); hit.wreck = this.shell.wreck; }
+    this.hits.push(hit);
+  }
+
+  step(dt, input) {
+    const { spec: s, world: W, v, w, p, q } = this, m = s.m, dmg = this.shell.dmg, dead = this.shell.wreck || input.off;
+    up.set(0, 1, 0).applyQuaternion(q); fwd.set(0, 0, 1).applyQuaternion(q);
+    const vf = v.dot(fwd), av = Math.abs(vf), boost = this.help === 2 ? 1.08 : 1, top = s.top * (this.help === 2 ? 1.04 : 1) * (1 - .12 * dmg);
+    // steering: less lock at speed; a bent car pulls to one side
+    const lock = lerp(s.turn, .085, smooth(3, 36, av) ** .62), want = clamp(input.steer, -1, 1) * lock + this.pull * .045 * smooth(4, 20, av);
+    this.steer += clamp(want - this.steer, -2.6 * dt, 2.6 * dt);
+    const pw = m * s.pw * boost * (1 - .35 * dmg); let drive = 0, brake = 0;
+    if (!dead) { drive = input.gas * Math.min(m * 9, pw / Math.max(av, 1)); if (input.brake > 0) { if (vf > 1.2) { brake = input.brake; drive = 0; } else drive = -input.brake * m * 5 * clamp(1 + vf / 9, 0, 1); } if (drive > 0 && vf < -1) brake = input.gas; }
+    else brake = .25;
+    this.gas = dead ? 0 : input.gas; this.rpm = clamp(av / top, 0, 1.1);
+    f.copy(v).multiplyScalar(-m * s.pw / (top * top * top) * v.length() * .93); f.y -= m * G; v.addScaledVector(f, dt / m);
+
+    let on = 0, slide = 0, wet = 0; const lift = .62;
+    for (const o of this.wheels) {
+      if (this.shell.gone.has('wheel' + o.i)) { o.on = false; continue; }
+      hp.set(o.x, o.y, o.z).applyQuaternion(q); const ox = p.x + hp.x, oy = p.y + hp.y, oz = p.z + hp.z;
+      // how far down the spring's line is the ground?
+      let t = o.len + o.r, un = 1; for (let i = 0; i < 2; i++) { const x = ox - up.x * t, z = oz - up.z * t; W.normal(x, z, n); un = up.dot(n); t += (oy - up.y * t - W.height(x, z)) * n.y / Math.max(.25, un); }
+      let len = clamp(t - o.r, 0, s.travel); const free = t - o.r > s.travel || un < .25; if (free) len = Math.min(s.travel, o.len + 4 * dt);
+      const rate = (o.len - len) / dt; o.len = len; o.on = !free; o.load = 0;
+      if (n.y < .6 || t - o.r < -.12) { // a wall or a very hard landing: the wheel itself hits
+        r.copy(hp).addScaledVector(up, -len); const pen = o.r - (p.y + r.y - W.height(p.x + r.x, p.z + r.z)) * n.y; if (pen > 0) { r.addScaledVector(n, -o.r * .8); this.touch(r, n, .05, .4); p.addScaledVector(n, Math.min(pen, .3) * .25); }
+        if (n.y < .6) { o.on = false; continue; }
+      }
+      if (free) { o.spin += vf / o.r * dt; continue; }
+      const comp = s.travel - len, F = Math.max(0, this.k * comp + this.c * clamp(rate, -6, 6) * (rate < 0 ? 1.25 : 1) + this.k * 5 * Math.max(0, comp - s.travel * .82)); o.load = Math.min(F, m * 40); on++;
+      r.copy(hp).addScaledVector(up, -t); const gx = p.x + r.x, gz = p.z + r.z;
+      f.copy(up).lerp(n, .5).normalize().multiplyScalar(o.load * dt); this.push(r, f);
+      // grip
+      const c = W.cell(gx, gz), road = Math.abs(W.D[c]) < 6.3, deep = clamp(W.W[c] - W.height(gx, gz), 0, 1.2), steep = smooth(.66, .8, n.y); o.road = road; o.wet = deep; wet = Math.max(wet, deep);
+      const mu = (road ? s.road : s.wild) * lerp(.12, 1, steep) * (deep > .05 ? .82 : 1) * (this.help === 2 ? 1.14 : 1.02), a = o.rear ? 0 : -this.steer, ca = Math.cos(a), sa = Math.sin(a);
+      t1.set(sa, 0, ca).applyQuaternion(q); t1.addScaledVector(n, -t1.dot(n)).normalize(); side.crossVectors(n, t1);
+      vp.crossVectors(w, r).add(v); const vl = vp.dot(t1), vs = vp.dot(side), cap = mu * o.load, slip = Math.atan2(vs, Math.abs(vl) + 1.4), peak = o.rear ? .17 : .15, u = Math.abs(slip) / peak;
+      let fx = drive / 4 * (o.rear ? 1.25 : .75); if (brake) fx -= clamp(vl * m / 4 / dt * .4, -1, 1) * Math.min(brake * m / 4 * 9.5 * (o.rear ? .8 : 1.2), Math.abs(vl) * m / 4 / dt * .4);
+      const roll = (road ? .012 : .03 * s.drag + .012) * o.load + deep * (road ? 260 : 420) * Math.min(av, 14) * (m / 1300) * .55; fx -= Math.sign(vl) * Math.min(roll, Math.abs(vl) * m / 4 / dt * .3);
+      const fxu = clamp(fx / (cap + 1), -1, 1); o.slip = Math.max(u - .8, Math.abs(fx) > cap ? .5 : 0); fx = fxu * cap;
+      let fy = cap * (u < 1 ? u * (1.5 - .5 * u * u) : Math.max(.84, 1 - .05 * (u - 1))) * Math.sqrt(Math.max(.3, 1 - fxu * fxu * .85)); fy = -Math.sign(vs) * Math.min(fy, Math.abs(vs) * m / 4 / dt * .55);
+      slide = Math.max(slide, av > 3 || Math.abs(vs) > 2 ? Math.min(1, o.slip) : 0);
+      f.copy(t1).multiplyScalar(fx * dt).addScaledVector(side, fy * dt); r.addScaledVector(up, (t + (-o.y)) * lift); this.push(r, f);
+      o.turn = a; o.spin += (fxu * drive > 0 && Math.abs(fxu) > .95 ? Math.max(vl, 11) : brake && av > 4 ? vl * .45 : vl) / o.r * dt;
+    }
+    this.on = on; this.slide = slide; this.wet = wet; this.air = on ? 0 : this.air + dt;
+    // keeps the car pointing where it is steered, so a slide can be caught
+    if (on > 1 && !dead) {
+      const yaw = w.dot(up), limit = 9.6 / Math.max(av, 4), go = clamp(-vf * Math.tan(this.steer) / (s.hub[2] - s.hub[3]), -limit, limit); w.addScaledVector(up, (go - yaw) * Math.min(1, dt * (this.help ? 5.5 : 3.6)) * on / 4);
+      side.set(1, 0, 0).applyQuaternion(q); const drift = Math.atan2(v.dot(side), Math.abs(vf) + 2); if (Math.abs(drift) > .5 && vf > 0) w.addScaledVector(up, (drift - Math.sign(drift) * .5) * dt * 7);
+    } else if (!on && !dead) { t1.crossVectors(up, t2.set(0, 1, 0)); w.addScaledVector(t1, dt * 2.2); w.multiplyScalar(1 - dt * .9); }
+
+    // the body against the ground
+    for (const c of this.corners) { r.copy(c).applyQuaternion(q); const x = p.x + r.x, z = p.z + r.z, d = p.y + r.y - W.height(x, z); if (d < 0) { W.normal(x, z, n); this.touch(r, n, .12, .45); p.addScaledVector(n, Math.min(-d * n.y, .4) * .12); } }
+    this.solid();
+    const wl = w.length(); if (wl > 9) w.multiplyScalar(9 / wl); w.multiplyScalar(1 - dt * .12);
+    p.addScaledVector(v, dt); dq.set(w.x * dt / 2, w.y * dt / 2, w.z * dt / 2, 0).multiply(q); q.set(q.x + dq.x, q.y + dq.y, q.z + dq.z, q.w + dq.w).normalize();
+    // lying on its roof or side and going nowhere?
+    up.set(0, 1, 0).applyQuaternion(q); this.over = up.y < .35 && this.speed < 4 ? this.over + dt : 0;
+    this.settle(dt);
+    if (!Number.isFinite(p.x + v.x + w.x + q.w)) { this.broken = true; }
+  }
+  // trees and rocks
+  solid() {
+    const { p, q, spec: s } = this, [hw, lo, hi, hl] = s.box; qi.copy(q).conjugate();
+    this.world.around(p.x, p.z, o => {
+      const dx = o.x - p.x, dz = o.z - p.z; if (dx * dx + dz * dz > (hl + 1 + o.r) ** 2 || p.y + lo > o.y) return;
+      t1.set(dx, 0, dz).applyQuaternion(qi); const w = hw + (o.tree ? .1 : .18), cx = clamp(t1.x, -w, w), cz = clamp(t1.z, -hl, hl); let ex = cx - t1.x, ez = cz - t1.z, d = Math.hypot(ex, ez);
+      if (d >= o.r) return;
+      let pen = o.r - d, bx = cx, bz = cz; if (d < 1e-4) { const a = w - Math.abs(t1.x), b = hl - Math.abs(t1.z); if (a < b) { ex = -Math.sign(t1.x || 1); ez = 0; pen = a + o.r; } else { ex = 0; ez = -Math.sign(t1.z || 1); pen = b + o.r; } } else { ex /= d; ez /= d; }
+      n.set(ex, 0, ez).applyQuaternion(q); n.y = o.tree ? 0 : Math.max(0, n.y) + .12; n.normalize(); r.set(bx, lerp(lo, hi, .3), bz).applyQuaternion(q);
+      this.touch(r, n, .16, .35); p.addScaledVector(n, Math.min(pen, .5) * .35);
+    });
+  }
+  // Another car, wherever this phone believes it to be. o: { p, v, q, spec }. Returns the push it gets, or null.
+  clash(o) {
+    const { p, q, spec: s } = this; if (p.distanceToSquared(o.p) > 50) return null;
+    const S = [-1, -.33, .33, 1], ra = s.box[0], rb = o.spec.box[0], la = s.box[3] - ra, lb = o.spec.box[3] - rb, ya = (s.box[1] + s.box[2]) * .32, yb = (o.spec.box[1] + o.spec.box[2]) * .32; let best = 0, A = V(), B = V();
+    for (const i of S) for (const j of S) { t1.set(0, ya, la * i).applyQuaternion(q).add(p); t2.set(0, yb, lb * j).applyQuaternion(o.q).add(o.p); const pen = (ra + rb) * 1.02 - t1.distanceTo(t2); if (pen > best) { best = pen; A.copy(t1); B.copy(t2); } }
+    if (!best) return null;
+    n.copy(A).sub(B); n.y *= .35; n.normalize(); r.copy(A).sub(p).addScaledVector(n, -ra); const before = V().copy(this.v), N = n.clone(), R = r.clone();
+    const hard = this.touch(r, n, .22, .3, o.v, 1 / o.spec.m); p.addScaledVector(N, Math.min(best, .5) * .3);
+    if (!hard) return null;
+    const j = before.sub(this.v).multiplyScalar(s.m), at = R.add(p).sub(o.p);
+    return { j: j.toArray().map(v => Math.round(v)), r: at.toArray().map(v => Math.round(v * 100) / 100), hard };
+  }
+  // the other phone felt the crash first
+  shove(j, at) { const J = V().fromArray(j), k = J.length() / this.spec.m; if (k > 45) J.multiplyScalar(45 / k); r.fromArray(at); if (r.length() > 5) r.setLength(2); this.push(r, J); this.bump(r, J.normalize(), Math.min(k, 45)); }
+}
+
+// Driving help. Changes what the thumbs ask for, never the physics.
+export function assist(car, input, lv, s) {
+  const W = car.world, L = W.L, v = car.speed, out = { ...input }; if (!lv || car.shell.wreck) return out;
+  // slow down for what is coming
+  let worst = 99; for (let d = 4; d < 14 + v * 2.1; d += 5) { const k = Math.abs(W.curve[Math.round(s + d) % L]); if (k > .008) worst = Math.min(worst, Math.sqrt((lv === 2 ? 6 : 8.6) / k + 2 * (lv === 2 ? 4.5 : 6) * d)); }
+  const k = W.cell(car.p.x, car.p.z), off = Math.abs(W.D[k]);
+  if (lv === 2) {
+    if (!out.brake) out.gas = Math.max(out.gas, .72);
+    // near the road the thumb only picks a lane, so a wandering thumb can't end in a tree
+    car.lane = (car.lane || 0) + (clamp(input.steer, -1, 1) * 2.7 - (car.lane || 0)) * .03; if (off > 7.5) worst = Math.min(worst, 17);
+    const near = off < 18, lane = near ? car.lane : 0, look = 7 + v * .62, t = W.spot(s + look, lane); car.forward(fwd);
+    let e = Math.atan2(t.x - car.p.x, t.z - car.p.z) - Math.atan2(fwd.x, fwd.z); e = Math.atan2(Math.sin(e), Math.cos(e));
+    let auto = clamp(-e * (2 + v * .07), -1, 1);
+    W.around(car.p.x + fwd.x * 9, car.p.z + fwd.z * 9, o => { const dx = o.x - car.p.x, dz = o.z - car.p.z, z = dx * fwd.x + dz * fwd.z, x = -dx * fwd.z + dz * fwd.x, gap = o.r + car.spec.box[0] + .8; if (z > 1 && z < 6 + v * .8 && Math.abs(x) < gap) auto = clamp(auto - Math.sign(x || 1) * (1 - Math.abs(x) / gap) * 1.4, -1, 1); });
+    out.steer = near ? clamp(auto + input.steer * .06, -1, 1) : clamp(input.steer * .6 + auto * .6, -1, 1);
+  }
+  if ((off < 14 || lv === 2) && v > worst) { out.gas = 0; out.brake = Math.max(out.brake, clamp((v - worst) * .35, 0, .9)); } else if (off < 14 && v > worst - 1.5) out.gas = Math.min(out.gas, .5);
+  return out;
+}
