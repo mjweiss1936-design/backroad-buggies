@@ -10,6 +10,7 @@ Decided by the user on 2026-12-29:
 - Real crashes with crumpling panels. Cars can be ripped to shreds at high speed. A damaged car is swapped for a new one after 5 seconds, sooner for little kids.
 - The whole car can fly apart in random pieces: side panels, lost wheels, a smoking engine.
 - Each player picks their own driving help, and everybody can see it.
+- The road should be a little bumpy (asked for after the first drive). `ROUGH` in `world.js` sets how much.
 - TV is optional. Camera behind the car only. Autumn mountains.
 - A single player test mode for graphics and feel.
 - Water, road and rock should look real, but never at the cost of speed or smoothness.

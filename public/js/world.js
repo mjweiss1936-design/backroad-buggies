@@ -60,6 +60,9 @@ function blur(a, sigma, closed) {
   return Float32Array.from(a, (_, i) => { let v = 0; for (let j = -R; j <= R; j++) v += k[j + R] * a[closed ? (i + j + n * 4) % n : clamp(i + j, 0, n - 1)]; return v / sum; });
 }
 
+// How bumpy the road is, in metres. roll: long swells, dip: shorter ones, both in the land itself. fine: rattle only the wheels feel.
+export const ROUGH = { roll: .16, dip: .1, fine: .025 };
+
 // the valley floors, before mountains, streams and the road
 const floor = (x, z) => 30 + (450 - Math.hypot(x, z)) * .03 + 17 * fbm(x / 250, z / 250, 2, 3) + 9 * fbm(x / 95, z / 95, 2, 9);
 // 0 on the valley floor, 1 on a mountain
@@ -147,7 +150,7 @@ export class World {
       }
       const d = Math.abs(D[k]);
       if (d < 30) {
-        const s = S[k], lane = this.Y[s] - clamp(D[k], -ROAD_W, ROAD_W) * this.bank[s] - .12 * smooth(3, 6.5, d) + .05 * noise(x / 5, z / 5, 61);
+        const s = S[k], lane = this.Y[s] - clamp(D[k], -ROAD_W, ROAD_W) * this.bank[s] - .12 * smooth(3, 6.5, d) + .05 * noise(x / 5, z / 5, 61) + (1 - smooth(4.5, 7.5, d)) * (ROUGH.roll * noise(x / 8, z / 8, 62) + ROUGH.dip * noise(x / 4.2, z / 4.2, 63));
         h = lerp(lane, h, smooth(ROAD_W + .8, lerp(25, 13.5, m), d));
       }
       H[k] = h;
@@ -167,6 +170,8 @@ export class World {
     const fx = clamp((x + HALF) / CELL, 0, N - 1.001), fz = clamp((z + HALF) / CELL, 0, N - 1.001), a = fx | 0, b = fz | 0, u = fx - a, v = fz - b, k = b * N + a, H = this.H;
     return u + v < 1 ? H[k] + u * (H[k + 1] - H[k]) + v * (H[k + N] - H[k]) : H[k + N + 1] + (1 - u) * (H[k + N] - H[k + N + 1]) + (1 - v) * (H[k + 1] - H[k + N + 1]);
   }
+  // what a wheel rolls on: the land, plus the small bumps of a dirt road
+  ground(x, z) { const d = Math.abs(this.D[this.cell(x, z)]); return this.height(x, z) + (d > 7.5 ? 0 : ROUGH.fine * (1 - smooth(5, 7.5, d)) * (Math.sin(x * 1.9 + Math.sin(z * 1.1) * 1.4) * Math.sin(z * 2.1 + Math.sin(x * .9) * 1.3) + .5 * Math.sin(x * 3.7 - z * 2.9))); }
   normal(x, z, out) {
     const fx = clamp((x + HALF) / CELL, 0, N - 1.001), fz = clamp((z + HALF) / CELL, 0, N - 1.001), a = fx | 0, b = fz | 0, u = fx - a, v = fz - b, k = b * N + a;
     const w = (A) => (A[k] * (1 - u) + A[k + 1] * u) * (1 - v) + (A[k + N] * (1 - u) + A[k + N + 1] * u) * v;

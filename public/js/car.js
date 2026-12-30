@@ -102,7 +102,7 @@ export class Car {
       if (this.shell.gone.has('wheel' + o.i)) { o.on = false; continue; }
       hp.set(o.x, o.y, o.z).applyQuaternion(q); const ox = p.x + hp.x, oy = p.y + hp.y, oz = p.z + hp.z;
       // how far down the spring's line is the ground?
-      let t = o.len + o.r, un = 1; for (let i = 0; i < 2; i++) { const x = ox - up.x * t, z = oz - up.z * t; W.normal(x, z, n); un = up.dot(n); t += (oy - up.y * t - W.height(x, z)) * n.y / Math.max(.25, un); }
+      let t = o.len + o.r, un = 1; for (let i = 0; i < 2; i++) { const x = ox - up.x * t, z = oz - up.z * t; W.normal(x, z, n); un = up.dot(n); t += (oy - up.y * t - W.ground(x, z)) * n.y / Math.max(.25, un); }
       let len = clamp(t - o.r, 0, s.travel); const free = t - o.r > s.travel || un < .25; if (free) len = Math.min(s.travel, o.len + 4 * dt);
       const rate = (o.len - len) / dt; o.len = len; o.on = !free; o.load = 0;
       if (n.y < .6 || t - o.r < -.12) { // a wall or a very hard landing: the wheel itself hits

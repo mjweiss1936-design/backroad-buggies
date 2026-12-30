@@ -35,7 +35,7 @@ export class CarView {
   pose(p, q0, lens, spin, turn) { this.g.position.copy(p); this.g.quaternion.copy(q0); this.lens = lens; this.spin = spin; this.turn = turn; this.rig(); }
   // for cars driven on other phones: let their wheels find the ground here
   settle(world, dt, turn, speed) {
-    const s = this.spec, up = a.set(0, 1, 0).applyQuaternion(this.q).clone(); WHEELS.forEach(([sx, rear], i) => { const R = rear ? s.rR : s.rF; b.set(sx * s.hub[0], s.hub[1] + s.travel, s.hub[2 + rear]).applyQuaternion(this.q).add(this.p); let t = this.lens[i] + R; for (let k = 0; k < 2; k++) t += (b.y - up.y * t - world.height(b.x - up.x * t, b.z - up.z * t)) * .9; this.lens[i] = lerp(this.lens[i], clamp(t - R, 0, s.travel), Math.min(1, dt * 25)); this.spin[i] += speed / R * dt; }); this.turn = turn; this.rig();
+    const s = this.spec, up = a.set(0, 1, 0).applyQuaternion(this.q).clone(); WHEELS.forEach(([sx, rear], i) => { const R = rear ? s.rR : s.rF; b.set(sx * s.hub[0], s.hub[1] + s.travel, s.hub[2 + rear]).applyQuaternion(this.q).add(this.p); let t = this.lens[i] + R; for (let k = 0; k < 2; k++) t += (b.y - up.y * t - world.ground(b.x - up.x * t, b.z - up.z * t)) * .9; this.lens[i] = lerp(this.lens[i], clamp(t - R, 0, s.travel), Math.min(1, dt * 25)); this.spin[i] += speed / R * dt; }); this.turn = turn; this.rig();
   }
   rig() {
     const s = this.spec, put = (I, i, A, B, r) => { c.copy(B).sub(A); const L = c.length() || .01; I.setMatrixAt(i, m.compose(A, q.setFromUnitVectors(Y, c.multiplyScalar(1 / L)), b.set(r, L, r))); }, big = s.id === 'bigoaf', A = V(), B = V(), H = [];
