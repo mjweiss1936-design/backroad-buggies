@@ -5,6 +5,9 @@ import { clamp, lerp, smooth } from './util.js';
 import { PANELS } from './specs.js';
 
 export const G = 10.4, STEP = 1 / 120;
+// 1 is normal. Only the test drive changes these.
+export const TUNE = { spring: 1, damp: 1, grip: 1, steer: 1, power: 1, gravity: 1, camera: 1 };
+export const resetTune = () => { for (const k in TUNE) TUNE[k] = 1; };
 const V = () => new THREE.Vector3(), n = V(), hp = V(), up = V(), fwd = V(), side = V(), r = V(), vp = V(), f = V(), t1 = V(), t2 = V(), t3 = V(), qi = new THREE.Quaternion(), dq = new THREE.Quaternion();
 export const WHEELS = [[1, 0], [-1, 0], [1, 1], [-1, 1]]; // left/right, front/rear
 
@@ -79,13 +82,13 @@ export class Car {
     up.set(0, 1, 0).applyQuaternion(q); fwd.set(0, 0, 1).applyQuaternion(q);
     const vf = v.dot(fwd), av = Math.abs(vf), boost = this.help === 2 ? 1.08 : 1, top = s.top * (this.help === 2 ? 1.04 : 1) * (1 - .12 * dmg);
     // steering: less lock at speed; a bent car pulls to one side
-    const lock = lerp(s.turn, .085, smooth(3, 36, av) ** .62), want = clamp(input.steer, -1, 1) * lock + this.pull * .045 * smooth(4, 20, av);
+    const lock = lerp(s.turn, .085, smooth(3, 36, av) ** .62) * TUNE.steer, want = clamp(input.steer, -1, 1) * lock + this.pull * .045 * smooth(4, 20, av);
     this.steer += clamp(want - this.steer, -2.6 * dt, 2.6 * dt);
-    const pw = m * s.pw * boost * (1 - .35 * dmg); let drive = 0, brake = 0;
-    if (!dead) { drive = input.gas * Math.min(m * 9, pw / Math.max(av, 1)); if (input.brake > 0) { if (vf > 1.2) { brake = input.brake; drive = 0; } else drive = -input.brake * m * 5 * clamp(1 + vf / 9, 0, 1); } if (drive > 0 && vf < -1) brake = input.gas; }
+    const pw = m * s.pw * TUNE.power * boost * (1 - .35 * dmg); let drive = 0, brake = 0;
+    if (!dead) { drive = input.gas * Math.min(m * 9 * TUNE.power, pw / Math.max(av, 1)); if (input.brake > 0) { if (vf > 1.2) { brake = input.brake; drive = 0; } else drive = -input.brake * m * 5 * clamp(1 + vf / 9, 0, 1); } if (drive > 0 && vf < -1) brake = input.gas; }
     else brake = .25;
     this.gas = dead ? 0 : input.gas; this.rpm = clamp(av / top, 0, 1.1);
-    f.copy(v).multiplyScalar(-m * s.pw / (top * top * top) * v.length() * .93); f.y -= m * G; v.addScaledVector(f, dt / m);
+    f.copy(v).multiplyScalar(-m * s.pw / (top * top * top) * v.length() * .93); f.y -= m * G * TUNE.gravity; v.addScaledVector(f, dt / m);
 
     let on = 0, slide = 0, wet = 0; const lift = .62;
     for (const o of this.wheels) {
@@ -100,12 +103,12 @@ export class Car {
         if (n.y < .6) { o.on = false; continue; }
       }
       if (free) { o.spin += vf / o.r * dt; continue; }
-      const comp = s.travel - len, F = Math.max(0, this.k * comp + this.c * clamp(rate, -6, 6) * (rate < 0 ? 1.25 : 1) + this.k * 5 * Math.max(0, comp - s.travel * .82)); o.load = Math.min(F, m * 40); on++;
+      const comp = s.travel - len, F = Math.max(0, this.k * TUNE.spring * comp + this.c * TUNE.damp * clamp(rate, -6, 6) * (rate < 0 ? 1.25 : 1) + this.k * 5 * Math.max(0, comp - s.travel * .82)); o.load = Math.min(F, m * 40); on++;
       r.copy(hp).addScaledVector(up, -t); const gx = p.x + r.x, gz = p.z + r.z;
       f.copy(up).lerp(n, .5).normalize().multiplyScalar(o.load * dt); this.push(r, f);
       // grip
       const c = W.cell(gx, gz), road = Math.abs(W.D[c]) < 6.3, deep = clamp(W.W[c] - W.height(gx, gz), 0, 1.2), steep = smooth(.66, .8, n.y); o.road = road; o.wet = deep; wet = Math.max(wet, deep);
-      const mu = (road ? s.road : s.wild) * lerp(.12, 1, steep) * (deep > .05 ? .82 : 1) * (this.help === 2 ? 1.14 : 1.02), a = o.rear ? 0 : -this.steer, ca = Math.cos(a), sa = Math.sin(a);
+      const mu = (road ? s.road : s.wild) * lerp(.12, 1, steep) * (deep > .05 ? .82 : 1) * (this.help === 2 ? 1.14 : 1.02) * TUNE.grip, a = o.rear ? 0 : -this.steer, ca = Math.cos(a), sa = Math.sin(a);
       t1.set(sa, 0, ca).applyQuaternion(q); t1.addScaledVector(n, -t1.dot(n)).normalize(); side.crossVectors(n, t1);
       vp.crossVectors(w, r).add(v); const vl = vp.dot(t1), vs = vp.dot(side), cap = mu * o.load, slip = Math.atan2(vs, Math.abs(vl) + 1.4), peak = o.rear ? .17 : .15, u = Math.abs(slip) / peak;
       let fx = drive / 4 * (o.rear ? 1.25 : .75); if (brake) fx -= clamp(vl * m / 4 / dt * .4, -1, 1) * Math.min(brake * m / 4 * 9.5 * (o.rear ? .8 : 1.2), Math.abs(vl) * m / 4 / dt * .4);

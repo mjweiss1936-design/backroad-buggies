@@ -1,0 +1,17 @@
+<!doctype html><meta charset=utf-8><body style="margin:0;background:#111;display:grid;grid-template-columns:1fr 1fr;gap:4px">
+<iframe id=a style="width:100%;height:330px;border:0"></iframe><iframe id=b style="width:100%;height:330px;border:0"></iframe><iframe id=t style="grid-column:1/-1;width:100%;height:500px;border:0"></iframe>
+<script>
+// Two pretend phones and a TV in one race. bots() makes both phones drive themselves.
+const code=(new URLSearchParams(location.search).get('r')||'QATS');a.src='/?r='+code;b.src='/?as=2&r='+code;t.src='/tv.html?r='+code;
+window.G=()=>[a.contentWindow.game,b.contentWindow.game,t.contentWindow.tv];
+window.drive=(g,off=0)=>{const R=g.run;if(!R||!R.car||g.bot===0)return;const c=R.car,W=R.world,f=c.forward(new g_.V()),s=Math.max(0,R.dist),q=W.spot(s+6+c.speed*.55,off),e0=Math.atan2(q.x-c.p.x,q.z-c.p.z)-Math.atan2(f.x,f.z),e=Math.atan2(Math.sin(e0),Math.cos(e0)),x=Math.max(-1,Math.min(1,-e*(2.2+c.speed*.08)));let w=99;for(let d=3;d<80;d+=4){const k=Math.abs(W.curve[Math.round(s+d)%W.L]);if(k>.004)w=Math.min(w,Math.sqrt(8.2/k+13*d))}g.input=()=>g.force?g.force(c):({steer:x,gas:c.speed>w?0:1,brake:c.speed>w?.6:0})};
+let g_={};window.bots=()=>{const[x,y]=G();g_.V=x.run?.car.p.constructor||y.run.car.p.constructor;clearInterval(window.B);window.B=setInterval(()=>{for(const[i,g]of[x,y].entries())drive(g,i?1.2:-1.2)},30)};
+// keeps all three pages going when the window is hidden, without drawing; shot() draws once
+window.pump=()=>{const G3=G();for(const g of G3){g.manual=true;const st=g.stage;st.real||=st.draw.bind(st);st.draw=(dt,f)=>{st.time+=dt;g.foc=f}}let last=performance.now();clearInterval(window.Pp);window.Pp=setInterval(()=>{const n=performance.now(),dt=Math.min(.1,(n-last)/1000);last=n;for(const g of G3)g.tick(dt)},15)};
+window.shot=()=>{for(const g of G())g.stage.real(0,g.foc)};
+// how wrong each phone is about the other car right now, in metres
+window.watch=()=>{window.errs=[];clearInterval(window.E);window.E=setInterval(()=>{const[x,y]=G();if(!x.run||!y.run)return;for(const[p,q]of[[x,y],[y,x]]){const r=p.run.rivals.get(q.link.slot);if(r&&r.s)errs.push([r.p.distanceTo(q.run.car.p),q.run.car.speed,r.age(p.link.now())])}},60)};
+window.report=()=>{const e=errs.filter(q=>q[1]>8).map(q=>q[0]).sort((a,b)=>a-b),f=v=>v===undefined?null:+v.toFixed(2);return{n:e.length,mid:f(e[e.length>>1]),p95:f(e[e.length*.95|0]),max:f(e[e.length-1]),age:f(errs.reduce((a,b)=>a+b[2],0)/errs.length),dist:G().slice(0,2).map(g=>g.run&&Math.round(g.run.dist)),kmh:G().slice(0,2).map(g=>g.run&&Math.round(g.run.car.speed*3.6)),clashes:G().slice(0,2).map(g=>g.run&&g.run.clashes),dmg:G().slice(0,2).map(g=>g.run&&[+g.run.car.shell.dmg.toFixed(2),g.run.wrecks])}};
+// pretend the internet is slow: everything arrives ms late, give or take jit, but in order
+window.lag=(ms,jit)=>{for(const g of G()){const on=g.link.on;for(const k of['car','message']){const f=on[k];let last=0;on[k]=m=>{const at=Math.max(last,performance.now()+ms+(Math.random()*2-1)*jit);last=at;setTimeout(()=>f(m),at-performance.now())}}}};
+</script>

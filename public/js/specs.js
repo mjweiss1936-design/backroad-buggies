@@ -12,7 +12,7 @@ export const CARS = [
     m: 2700, pw: 152, top: 35.5, road: 1.0, wild: .9, drag: .4, freq: 1.1, damp: .27, travel: .7, turn: .56, hub: [1.18, -.98, 1.5, -1.5], rF: .8, rR: .8, wF: .62, wR: .62, box: [.98, -.2, 1.35, 2.3], tough: 1.9, bars: [3, 3, 4, 5] },
 ];
 export const BARS = ['Pickup', 'Top speed', 'Off road', 'Strength'];
-export const PAINTS = ['#a81d12', '#c9560c', '#d39a10', '#3f6b2c', '#176a8c', '#1d3580', '#54297a', '#c9c5b8'];
+export const PAINTS = ['#a81d12', '#c9560c', '#d39a10', '#3f6b2c', '#176a8c', '#1d3580', '#54297a', '#e0508f', '#c9c5b8'];
 export const HELP = [
   { id: 0, name: 'No help', icon: '', note: 'All yours. A wrecked car is replaced after 5 seconds.', harm: 1, swap: 5 },
   { id: 1, name: 'Some help', icon: '🛟', note: 'Slows down for sharp corners. New car after 4 seconds.', harm: .7, swap: 4 },

@@ -18,7 +18,7 @@ export class Stage {
     const s = this.scene = new THREE.Scene(); this.cam = new THREE.PerspectiveCamera(62, 1.8, .3, 2600); sky(s, r); this.sun = light(s, LEVELS[0][1]); this.land = new Land(this.world, s); peaks(s); water(this.world, s); await pause(); this.wood = new Wood(this.world, s, r); props(this.world, s); this.debris = new Debris(this.world, s); this.fx = new Fx(s, this.world); this.fwd = new THREE.Vector3(); this.focus = new THREE.Vector3();
     this.grade(0); say('Warming up the engines…'); await pause();
   }
-  size(w, h) { this.W = w; this.H = h; this.r.setPixelRatio(Math.min(devicePixelRatio || 1, LEVELS[this.level][0])); this.r.setSize(w, h, false); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); }
+  size(w, h) { this.W = w; this.H = h; this.r.setPixelRatio(this.sharp || Math.min(devicePixelRatio || 1, LEVELS[this.level][0])); this.r.setSize(w, h, false); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); }
   grade(n) { this.level = n; const [, sh, grass, near] = LEVELS[n], s = this.sun.shadow; if (s.mapSize.x !== sh) { s.mapSize.set(sh, sh); s.map?.dispose(); s.map = null; } this.wood.grassMesh.geometry.instanceCount = grass; this.wood.near = near; this.wood.at.x = 1e9; if (this.W) this.size(this.W, this.H); }
   set(mode) { this.auto = mode === 'auto'; this.grade(mode === 'light' ? 2 : 0); this.slow = 0; }
   // steps down when the phone can't keep up, one notch at a time

@@ -1,0 +1,30 @@
+# Backroad Buggies
+
+A 3D dirt road race for 1 to 8 phones. Buggies and trucks with springy suspension race three laps through six autumn valleys. Off road is allowed, but the road's pass is the only way through each mountain range. Crashes crumple panels and rip cars apart, and a wrecked car is replaced a few seconds later.
+
+- `public/index.html`: the phone page. `public/tv.html`: an optional TV page that shows the race like a sports broadcast.
+- Everything (land, trees, cars, sounds) is made in code. three.js comes from a CDN. There is no build step.
+
+## How it fits together
+
+| File in `public/js` | Job |
+|---|---|
+| `world.js` | the land, road, streams, trees and rocks, as numbers. Every phone builds the same one |
+| `look.js`, `land.js`, `wood.js`, `fx.js`, `stage.js` | drawing it, and drawing less on slow phones |
+| `specs.js` | the four cars, paints, helper levels and panels |
+| `car.js` | driving physics, crashes and driving help |
+| `shapes.js`, `cars.js` | what cars look like, dents, and parts flying off |
+| `net.js` | connection, shared clock, and other people's cars |
+| `run.js` | one race: laps, wrecks, camera |
+| `main.js`, `tv.js`, `ui.js`, `test-drive.js`, `sound.js` | the pages |
+
+Each phone computes only its own car and sends 38 bytes, 20 times a second. `server/worker.js` (Cloudflare) passes them on and never computes a car. In a crash the first phone to notice tells the other one the push it got.
+
+## Testing
+
+`python tools/dev_server.py`, then http://localhost:8780. It speaks the same protocol as `server/worker.js`; change both together.
+
+- `/?as=2` is a second pretend phone.
+- `/test/party.html` runs two phones and a TV in one race: `pump(); bots(); watch(); report()`, and `lag(80,35)` for slow internet.
+- `/test/drive.html`: `lap(car, help)` drives a lap without drawing. `/test/view.html`, `/test/cars.html` and `/test/map.html` are for looking.
+- `game.step(seconds)` runs the phone page by hand.
