@@ -2,12 +2,13 @@
 // laps, wrecks, new cars and the camera behind the car.
 import * as THREE from 'three';
 import { Car, assist, STEP, TUNE } from './car.js';
-import { CARS, PAINTS, HELP } from './specs.js';
+import { CARS, PAINTS, HELP, PANELS } from './specs.js';
 import { CarView } from './cars.js';
 import { Rival, pack, unpack, FLAG } from './net.js';
 import { clamp, lerp, wrapAngle } from './util.js';
 
 export const LAPS = 3;
+const PARTS = new Set(PANELS.map(p => p[0]).filter(n => !n.startsWith('wheel')));
 const A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3(), rgb = p => { const c = new THREE.Color(p).convertLinearToSRGB(); return [c.r, c.g, c.b]; };
 
 export class Run {
@@ -26,19 +27,20 @@ export class Run {
   hearCar(buf) { const s = unpack(buf); if (s) this.rivals.get(s.slot)?.hear(s, this.now()); }
   hearX(slot, m) {
     const r = this.rivals.get(slot); if (!r || !Array.isArray(m)) return;
-    if (m[0] === 'hit') this.smash(r, { p: m[1], d: m[2], v: m[3], h: m[4] });
+    if (m[0] === 'hit') this.smash(r, { p: m[1], d: m[2], v: m[3], h: m[4], k: m[5] | 0 });
+    else if (m[0] === 'off' && PARTS.has(m[1])) { r.shell.drop(m[1]); r.view.tear(m[1], r.v, 3); }
     else if (m[0] === 'new') r.fresh();
     else if (m[0] === 'bump' && m[1] === this.slot && this.car && !this.safe && !this.done && this.time - (this.clashes[slot] || -9) > .45) { this.clashes[slot] = this.time; this.car.shove(m[2], m[3]); }
   }
-  smash(r, hit) { if (![...hit.p, ...hit.d, hit.v, hit.h].every(Number.isFinite)) return; const off = r.shell.take(hit), d = r.p.distanceTo(this.stage.cam.position); this.break(r.view, hit, off, r.v, PAINTS[r.info.paint]); if (d < 130) this.sound.crash(hit.v, clamp(1 - d / 130, 0, 1) * .7); }
-  break(view, hit, off, vel, paint) { view.g.updateMatrixWorld(); view.dent(hit); A.fromArray(hit.d).transformDirection(view.g.matrixWorld); for (const k of off) view.tear(k, vel, 3 + hit.v * .45, A); if (hit.v > 3) { B.fromArray(hit.p).applyMatrix4(view.g.matrixWorld); this.stage.fx.crash(B, vel, hit.v, rgb(paint)); } }
+  smash(r, hit) { if (![...hit.p, ...hit.d, hit.v, hit.h].every(Number.isFinite)) return; const off = r.shell.take(hit), d = r.p.distanceTo(this.stage.cam.position); this.break(r.view, hit, off, r.v, PAINTS[r.info.paint], r.shell); if (d < 130) this.sound.crash(hit.v, clamp(1 - d / 130, 0, 1) * .7); }
+  break(view, hit, off, vel, paint, shell) { view.g.updateMatrixWorld(); view.dent(hit); A.fromArray(hit.d).transformDirection(view.g.matrixWorld); const power = 3 + Math.min(hit.v, 32) * .45; for (const k of off) view.tear(k, vel, power, A, hit.k); for (const k of shell.loose) view.loosen(k); if (shell.wreck && hit.shred > 17) view.snap(vel, power, hit.k); if (hit.v > 3) { B.fromArray(hit.p).applyMatrix4(view.g.matrixWorld); this.stage.fx.crash(B, vel, hit.v, rgb(paint)); } }
   get time() { return this.stage.time; }
 
   frame(dt, input) {
     const now = this.now(), t = this.t = now - this.race.start; const n = Math.ceil(-t / 1000); if (t < 0 && n <= 3 && n < this.beeps) { this.beeps = n; this.sound.beep(false); this.say(String(n), 'count'); } else if (t >= 0 && this.beeps) { if (t < 1500) { this.sound.beep(true); this.say('GO!', 'count go'); } this.beeps = 0; }
     for (const r of this.rivals.values()) r.update(now, dt);
     if (this.car) this.mine(dt, t, input);
-    let near = null, nd = 1e9; const cam = this.stage.cam.position; for (const r of this.rivals.values()) { if (!r.s) continue; const d = r.p.distanceTo(cam); if (d < nd) { nd = d; near = r; } if (d < 160) { this.stage.fx.trail(r.view, r.v, Math.abs(r.s.steer) * .5, r.s.gas, dt); if (r.shell.dmg > .55 && Math.random() < dt * 9) this.stage.fx.smoke(this.hood(r.view), r.shell.wreck); } } this.sound.near(near, nd);
+    let near = null, nd = 1e9; const cam = this.stage.cam.position; for (const r of this.rivals.values()) { if (!r.s) continue; const d = r.p.distanceTo(cam); if (d < nd) { nd = d; near = r; } if (d < 160) { this.stage.fx.trail(r.view, r.v, Math.abs(r.s.steer) * .5, r.s.gas, dt); if (d < 90) this.stage.fx.engine(this.hood(r.view), r.v, r.shell.dmg, dt); r.view.flap(dt, r.speed); } } this.sound.near(near, nd);
   }
   hood(v) { return C.set((Math.random() - .5) * .5, .5, v.spec.box[3] * .6).applyQuaternion(v.q).add(v.p); }
 
@@ -53,17 +55,19 @@ export class Run {
     // other cars
     if (started && !this.safe && !this.done) for (const r of this.rivals.values()) { if (r.safe || r.away) continue; const j = c.clash({ p: r.p, v: r.v, q: r.q, spec: r.spec }); if (j) { if (this.time - (this.clashes[r.slot] || -9) > .45 && j.hard > .4) this.send(['x', ['bump', r.slot, j.j.map(v => -v), j.r]]); this.clashes[r.slot] = this.time; } }
     // crashes
-    for (const h of c.hits.splice(0)) { this.sound.crash(h.v, h.v < 3 ? .5 : 1); this.break(this.view, h, h.off || [], c.v, PAINTS[this.me.paint]); if (h.v > 5) this.shake = Math.min(1, h.v / 16); if (h.v > 2.4) this.send(['x', ['hit', h.p, h.d, h.v, h.off ? h.h : 0]]); if (h.wreck) { this.swap = HELP[c.help].swap; this.wrecks++; this.crashed = true; } }
+    for (const h of c.hits.splice(0)) { this.sound.crash(h.v, h.v < 3 ? .5 : 1); this.break(this.view, h, h.off || [], c.v, PAINTS[this.me.paint], c.shell); if (h.v > 5) this.shake = Math.min(1, h.v / 16); if (h.v > 2.4) this.send(['x', ['hit', h.p, h.d, h.v, h.off ? h.h : 0, h.k]]); if (h.wreck) { this.swap = HELP[c.help].swap; this.wrecks++; this.crashed = true; } }
+    // what hangs loose gets blown off sooner or later
+    for (const k of [...c.shell.loose]) if (Math.random() < dt * clamp((c.speed - 9) / 30, 0, 1) * .3) { c.shell.drop(k); this.view.tear(k, c.v, 3); this.send(['x', ['off', k]]); this.sound.crash(3, .5); }
     if (this.swap > 0) { this.swap -= dt; this.say(`New car in ${Math.max(1, Math.ceil(this.swap))}`, 'wreck', .3); if (this.swap <= 0) this.newCar(); }
     this.safe = Math.max(0, this.safe - dt);
     // on its roof, or stuck against something
     if (!c.shell.wreck && started && !this.done) { if (c.over > 1.6) this.back(); this.stuck = c.help && c.speed < 1.2 && (I.gas > .3 || c.help === 2) ? this.stuck + dt : 0; if (this.stuck > (c.help === 2 ? 2.2 : 4)) this.back(); }
     // the picture
     this.view.pose(c.p, c.q, c.wheels.map(w => w.len), c.wheels.map(w => w.spin), -c.steer); this.view.setMud(clamp(this.view.mud + dt * (c.speed * .00022 + (c.wet > .1 ? c.speed * .0009 : 0)), 0, .85));
-    if (started) this.stage.fx.trail(this.view, c.v, c.slide, act.gas, dt); if (c.shell.dmg > .55 && Math.random() < dt * (c.shell.wreck ? 22 : 9)) this.stage.fx.smoke(this.hood(this.view), c.shell.wreck);
-    this.sound.drive(c, c.shell.wreck); this.follow(dt); if (started) { this.count(t); if (this.solo && !this.test) this.haunt(t); }
+    if (started) this.stage.fx.trail(this.view, c.v, c.slide, act.gas, dt); this.stage.fx.engine(this.hood(this.view), c.v, c.shell.dmg, dt); this.view.flap(dt, c.speed);
+    this.sound.drive(c, c.shell.dead); this.follow(dt); if (started) { this.count(t); if (this.solo && !this.test) this.haunt(t); }
     // tell the others, 20 times a second
-    this.tx += dt; if (this.tx > .05) { this.tx = Math.min(this.tx - .05, .05); if (this.sendCar) this.sendCar(pack({ t: this.now(), p: c.p, v: c.v, q: c.q, w: c.w, steer: c.steer / .45, gas: c.gas, dmg: c.shell.dmg, dist: this.dist, flags: (c.on ? 1 : 0) | (act.brake ? 2 : 0) | (this.safe ? 4 : 0) | (c.shell.wreck ? 8 : 0) | (this.done ? 16 : 0) })); }
+    this.tx += dt; if (this.tx > .05) { this.tx = Math.min(this.tx - .05, .05); if (this.sendCar) this.sendCar(pack({ t: this.now(), p: c.p, v: c.v, q: c.q, w: c.w, steer: c.steer / .45, gas: c.gas, dmg: c.shell.dmg, dist: this.dist, flags: (c.on ? 1 : 0) | (act.brake ? 2 : 0) | (this.safe ? 4 : 0) | (c.shell.dead ? 8 : 0) | (this.done ? 16 : 0) })); }
   }
   back() { const s = this.dist, W = this.world; let side = 0; for (const o of [0, 2.4, -2.4, 3.6, -3.6]) { const p = W.spot(s, o); side = o; if (![...this.rivals.values()].some(r => r.s && Math.hypot(r.p.x - p.x, r.p.z - p.z) < 5)) break; } this.car.put(W.spot(s, side)); this.ang = Math.atan2(this.car.p.z, this.car.p.x); this.safe = 1.6; this.stuck = 0; this.snap(); }
   newCar() { this.swap = 0; this.car.fresh(); this.view.fresh(); this.send(['x', ['new']]); this.back(); this.sound.shiny(); this.say('Good as new!', 'nice', 1.2); }
@@ -89,8 +93,8 @@ export class Run {
   /* ---- the camera behind the car ---- */
   snap() { const c = this.car; c.forward(A).setY(0).normalize(); this.dir = Math.atan2(A.x, A.z); this.camY = c.p.y; this.follow(0); }
   follow(dt) {
-    const c = this.car, big = c.spec.box[3], cam = this.stage.cam, sp = c.speed; c.forward(A).setY(0).normalize(); let want = Math.atan2(A.x, A.z); if (sp > 5) { const v = Math.atan2(c.v.x, c.v.z), d = wrapAngle(v - want); if (Math.abs(d) < 1.4) want += d * .42; } if (this.done && this.time) want += Math.sin((this.time) * .3) * .9; if (c.shell.wreck) want = this.dir + dt * .35;
-    this.dir += wrapAngle(want - this.dir) * (dt ? 1 - Math.exp(-dt * 6) : 1); this.camY = lerp(this.camY, c.p.y, dt ? 1 - Math.exp(-dt * 11) : 1); const back = (big * 1.55 + 2.4 + sp * .034 + (c.shell.wreck ? 2.5 : 0)) * TUNE.camera, up = 1.5 + c.spec.box[2] * .55 + (c.ride - .4) * .4, x = Math.sin(this.dir), z = Math.cos(this.dir);
+    const c = this.car, big = c.spec.box[3], cam = this.stage.cam, sp = c.speed; c.forward(A).setY(0).normalize(); let want = Math.atan2(A.x, A.z); if (sp > 5) { const v = Math.atan2(c.v.x, c.v.z), d = wrapAngle(v - want); if (Math.abs(d) < 1.4) want += d * .42; } if (this.done && this.time) want += Math.sin((this.time) * .3) * .9; if (c.shell.dead) want = this.dir + dt * .35;
+    this.dir += wrapAngle(want - this.dir) * (dt ? 1 - Math.exp(-dt * 6) : 1); this.camY = lerp(this.camY, c.p.y, dt ? 1 - Math.exp(-dt * 11) : 1); const back = (big * 1.55 + 2.4 + sp * .034 + (c.shell.dead ? 2.5 : 0)) * TUNE.camera, up = 1.5 + c.spec.box[2] * .55 + (c.ride - .4) * .4, x = Math.sin(this.dir), z = Math.cos(this.dir);
     this.camP.set(c.p.x - x * back, this.camY + up, c.p.z - z * back); const floor = this.world.height(this.camP.x, this.camP.z) + .8; if (this.camP.y < floor) this.camP.y = floor; cam.position.copy(this.camP); this.shake = Math.max(0, (this.shake || 0) - dt * 2.2); const rough = this.shake * .35 + clamp(sp / 40, 0, 1) ** 2 * .012 * c.on / 4; if (rough) { cam.position.x += (Math.random() - .5) * rough; cam.position.y += (Math.random() - .5) * rough; }
     cam.lookAt(c.p.x + x * 5, this.camY + up * .12 + .1, c.p.z + z * 5); const fov = 58 + clamp(sp / 40, 0, 1) * 15; this.fov = lerp(this.fov, fov, dt ? dt * 3 : 1); if (Math.abs(cam.fov - this.fov) > .02) { cam.fov = this.fov; cam.updateProjectionMatrix(); }
   }

@@ -50,8 +50,8 @@ export class Rival {
   update(now, dt) {
     if (!this.s) { this.view.show(false); return; } this.view.show(now - this.seen < 6000); this.guess(now); this.err.multiplyScalar(Math.exp(-7 * dt)); const s = this.s, t = Math.min(.25, this.age(now)); dq.set(s.w.x * t / 2, s.w.y * t / 2, s.w.z * t / 2, 0).multiply(s.q); dq.set(s.q.x + dq.x, s.q.y + dq.y, s.q.z + dq.z, s.q.w + dq.w).normalize(); this.q.slerp(dq, 1 - Math.exp(-16 * dt)); this.p.add(this.err); this.view.p.copy(this.p); this.view.q.copy(this.q);
     dv.set(0, 0, 1).applyQuaternion(this.q); this.speed = this.v.dot(dv); this.view.settle(this.world, dt, -s.steer * .45, this.speed); this.view.setMud(Math.min(.85, this.view.mud + dt * Math.abs(this.speed) * .00022));
-    // missed the news of a new car?
-    if (this.shell.dmg > .3 && s.dmg < .02 && !(s.flags & FLAG.wreck)) this.fresh();
+    // In case the news of a new car got lost. A crash can arrive before the next position does, so wait a moment.
+    this.odd = this.shell.dmg > .3 && s.dmg < .02 && !(s.flags & FLAG.wreck) ? (this.odd || 0) + dt : 0; if (this.odd > 1.2) this.fresh();
   }
   get safe() { return !this.s || !!(this.s.flags & (FLAG.safe | FLAG.done)); }
   fresh() { this.shell.fresh(); this.view.fresh(); }

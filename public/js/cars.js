@@ -1,7 +1,7 @@
 // A car you can see: springs that work, mud that sticks, panels that crumple and fall off.
 import * as THREE from 'three';
 import { parts, wheel, rod, coil } from './shapes.js';
-import { clamp, lerp, noise } from './util.js';
+import { clamp, lerp, noise, rng } from './util.js';
 import { detail } from './look.js';
 import { G, WHEELS } from './car.js';
 
@@ -19,12 +19,15 @@ export function material(paint, o = {}) {
   }; return mat;
 }
 
+// a new shape out of some of the triangles of another
+function cut(g, idx) { const map = new Map(), I = new Uint16Array(idx.length), o = new THREE.BufferGeometry(); idx.forEach((v, i) => { let n = map.get(v); if (n === undefined) map.set(v, n = map.size); I[i] = n; }); for (const [name, A] of Object.entries(g.attributes)) { const s = A.itemSize, B = new Float32Array(map.size * s); for (const [v, n] of map) for (let j = 0; j < s; j++) B[n * s + j] = A.array[v * s + j]; o.setAttribute(name, new THREE.BufferAttribute(B, s)); } o.setIndex(new THREE.BufferAttribute(I, 1)); o.computeBoundingSphere(); return o; }
+
 export class CarView {
   constructor(spec, paint, scene, debris, o = {}) {
     Object.assign(this, { spec, scene, debris, ghost: o.ghost }); const S = once(); this.P = parts(spec.id); this.g = new THREE.Group(); scene.add(this.g); this.mat = material(paint, o.ghost ? { transparent: true, opacity: .32, depthWrite: false } : { hero: o.hero });
     const shade = !o.ghost; this.whole = new THREE.Mesh(this.P.whole, this.mat); this.whole.castShadow = this.whole.receiveShadow = shade; this.g.add(this.whole); this.bits = null;
     const inst = (geo, n) => { const i = new THREE.InstancedMesh(geo, this.mat, n); i.castShadow = i.receiveShadow = shade; i.frustumCulled = false; this.g.add(i); return i; };
-    this.w = inst(S.wheel, 4); this.r = inst(S.rod, spec.id === 'bigoaf' ? 14 : 12); this.c = inst(S.coil, 4); this.lens = [0, 0, 0, 0].map(() => spec.travel * .7); this.spin = [0, 0, 0, 0]; this.lost = new Set(); this.mud = 0;
+    this.w = inst(S.wheel, 4); this.r = inst(S.rod, spec.id === 'bigoaf' ? 14 : 12); this.c = inst(S.coil, 4); this.lens = [0, 0, 0, 0].map(() => spec.travel * .7); this.spin = [0, 0, 0, 0]; this.lost = new Set(); this.loose = new Set(); this.mud = 0; this.wob = 0;
   }
   paint(p) { this.mat.userData.u.uPaint.value.set(p); }
   get p() { return this.g.position; } get q() { return this.g.quaternion; }
@@ -49,7 +52,7 @@ export class CarView {
     if (big) for (const i of [12, 13]) this.r.setMatrixAt(i, NONE); this.w.instanceMatrix.needsUpdate = this.r.instanceMatrix.needsUpdate = this.c.instanceMatrix.needsUpdate = true;
   }
   /* ---- damage ---- */
-  open() { if (this.bits) return; this.bits = {}; this.whole.visible = false; for (const [k, geo] of Object.entries(this.P.parts)) { if (this.lost.has(k)) continue; const M = this.bits[k] = new THREE.Mesh(geo.clone(), this.mat); M.castShadow = M.receiveShadow = true; M.userData.own = geo.attributes.position; this.g.add(M); } }
+  open() { if (this.bits) return; this.bits = {}; this.whole.visible = false; for (const [k, geo] of Object.entries(this.P.parts)) { if (this.lost.has(k)) continue; const M = this.bits[k] = new THREE.Mesh(geo.clone(), this.mat); M.castShadow = M.receiveShadow = true; this.g.add(M); } }
   // metal folds away from what hit it, with sharp creases
   dent(hit) {
     if (hit.v < 1.6 || this.ghost) return; this.open(); const p = a.fromArray(hit.p).clone(), d = b.fromArray(hit.d).clone(), deep = clamp(hit.v * .036, .04, .85), R = .45 + hit.v * .075, v = V(), box = this.spec.box;
@@ -60,14 +63,34 @@ export class CarView {
       if (any) { P.needsUpdate = true; g.computeVertexNormals(); g.computeBoundingSphere(); }
     }
   }
-  // part k tears off. vel: how the car was moving.
-  tear(k, vel, power = 6, dir = null) {
-    if (this.lost.has(k) || this.ghost) return; this.lost.add(k); this.open(); this.g.updateMatrixWorld();
-    const fling = (geo, mtx, r, roll, own) => { const o = new THREE.Mesh(geo, this.mat); mtx.decompose(o.position, o.quaternion, o.scale); a.copy(o.position).sub(this.p).normalize(); const v = vel.clone().multiplyScalar(.75).addScaledVector(a, power * (.35 + Math.random() * .5)); if (dir) v.addScaledVector(dir, power * .4); v.y += 2 + Math.random() * power * .5; this.debris.add(o, v, r, roll, own); };
-    if (k.startsWith('wheel')) { const i = +k[5]; this.w.getMatrixAt(i, m); fling(once().wheel, m.premultiply(this.g.matrixWorld).clone(), WHEELS[i][1] ? this.spec.rR : this.spec.rF, true); this.rig(); return; }
-    const M = this.bits[k]; if (!M) return; delete this.bits[k]; this.g.remove(M); const at = M.geometry.boundingSphere.center.clone(); M.geometry.translate(-at.x, -at.y, -at.z); fling(M.geometry, new THREE.Matrix4().makeTranslation(at.x, at.y, at.z).premultiply(this.g.matrixWorld), .14, false, true);
+  fling(geo, mtx, vel, power, dir, r, roll = false, own = true) {
+    if (own) { geo.computeBoundingSphere(); const at = geo.boundingSphere.center.clone(); geo.translate(-at.x, -at.y, -at.z); mtx = new THREE.Matrix4().makeTranslation(at.x, at.y, at.z).premultiply(mtx); }
+    const o = new THREE.Mesh(geo, this.mat); mtx.decompose(o.position, o.quaternion, o.scale); a.copy(o.position).sub(this.p).normalize(); const v = vel.clone().multiplyScalar(.55 + Math.random() * .35).addScaledVector(a, power * (.3 + Math.random() * .7)); if (dir) v.addScaledVector(dir, power * .4); v.x += (Math.random() - .5) * power * .5; v.z += (Math.random() - .5) * power * .5; v.y += 1.5 + Math.random() * power * .6; this.debris.add(o, v, r, roll, own);
   }
-  fresh() { for (const M of Object.values(this.bits || {})) { this.g.remove(M); M.geometry.dispose(); } this.bits = null; this.lost.clear(); this.whole.visible = true; this.setMud(0); }
+  // part k tears off, in one piece or several. vel: how the car was moving. seed: the same pieces on every phone.
+  tear(k, vel, power = 6, dir = null, seed = 1) {
+    if (this.lost.has(k) || this.ghost) return; this.lost.add(k); this.loose.delete(k); this.open(); this.g.updateMatrixWorld();
+    if (k.startsWith('wheel')) { const i = +k[5]; this.w.getMatrixAt(i, m); this.fling(once().wheel, m.premultiply(this.g.matrixWorld).clone(), vel, power, dir, WHEELS[i][1] ? this.spec.rR : this.spec.rF, true, false); this.rig(); return; }
+    const M = this.bits[k]; if (!M) return; delete this.bits[k]; this.g.remove(M); M.updateMatrix(); const R = rng(seed * 31 + k.length * 7 + k.charCodeAt(k.length - 1)), n = power < 7 ? 1 : 1 + Math.floor(R() * Math.min(4, power / 4)); for (const q of this.pieces(M.geometry, n, R)) this.fling(q, new THREE.Matrix4().multiplyMatrices(this.g.matrixWorld, M.matrix), vel, power, dir, .1);
+  }
+  // Splits a panel into random jagged pieces.
+  pieces(geo, n, R) {
+    let l = [geo]; for (let i = 1; i < n; i++) { const g = l.shift(), P = g.attributes.position, I = g.index.array; g.computeBoundingSphere(); const c0 = g.boundingSphere.center, nx = R() - .5, ny = R() - .5, nz = R() - .5, A = [], B = []; for (let t = 0; t < I.length; t += 3) { const x = (P.getX(I[t]) + P.getX(I[t + 1]) + P.getX(I[t + 2])) / 3 - c0.x, y = (P.getY(I[t]) + P.getY(I[t + 1]) + P.getY(I[t + 2])) / 3 - c0.y, z = (P.getZ(I[t]) + P.getZ(I[t + 1]) + P.getZ(I[t + 2])) / 3 - c0.z; (x * nx + y * ny + z * nz > 0 ? A : B).push(I[t], I[t + 1], I[t + 2]); } if (A.length < 9 || B.length < 9) { l.push(g); continue; } l.push(cut(g, A), cut(g, B)); g.dispose(); } return l;
+  }
+  // the frame itself breaks: the nose, the tail or both come off, and the driver's seat stays
+  snap(vel, power, k) {
+    const M = this.bits?.frame; if (!M || this.snapped) return; this.snapped = true; const R = rng(k + 5), L = this.spec.box[3], g = M.geometry, P = g.attributes.position, I = g.index.array, mid = [], end = [[], []], f = R() < .75, b = !f || R() < .6; for (let t = 0; t < I.length; t += 3) { const z = (P.getZ(I[t]) + P.getZ(I[t + 1]) + P.getZ(I[t + 2])) / 3; (z > L * .36 && f ? end[0] : z < -L * .36 && b ? end[1] : mid).push(I[t], I[t + 1], I[t + 2]); }
+    this.g.updateMatrixWorld(); for (const e of end) if (e.length > 30) for (const q of this.pieces(cut(g, e), 2 + (R() * 2 | 0), R)) this.fling(q, this.g.matrixWorld, vel, power, null, .2); M.geometry = cut(g, mid); g.dispose();
+  }
+  loosen(k) { if (this.lost.has(k) || this.ghost) return; this.open(); this.loose.add(k); }
+  // half torn off parts flap in the wind and rattle over bumps
+  flap(dt, speed) {
+    if (!this.loose.size) return; const w = clamp(Math.abs(speed) / 26, 0, 1); this.wob += dt * (7 + w * 24); let j = 0;
+    for (const k of this.loose) { const M = this.bits?.[k]; if (!M) continue; const s = Math.sin(this.wob + ++j * 1.9), t = Math.abs(Math.sin(this.wob * .63 + j)), B = M.userData.box ||= (M.geometry.computeBoundingBox(), M.geometry.boundingBox.clone()), left = k.endsWith('L') ? 1 : -1, midx = (B.min.x + B.max.x) / 2;
+      if (k === 'hood') { a.set(0, B.max.y, B.min.z); E.set(-(.12 + w * .75) * (.75 + .25 * s), 0, .04 * s); } else if (k === 'roof' || k === 'tail') { a.set(0, B.min.y, B.max.z); E.set(.05 + w * .25 * t, 0, .05 * s); } else if (k.startsWith('door')) { a.set(midx, 0, B.max.z); E.set(0, -left * (.2 + w * .3 + .22 * s * (.3 + w)), 0); } else if (k.startsWith('bumper')) { a.set(j % 2 ? B.max.x : B.min.x, B.max.y, 0); E.set(0, 0, (j % 2 ? 1 : -1) * (.22 + .07 * s * w)); } else { a.set(midx, B.max.y, (B.min.z + B.max.z) / 2); E.set(.1 * s * w, 0, left * (.18 + .16 * t * w)); }
+      M.quaternion.setFromEuler(E); M.position.copy(a).sub(b.copy(a).applyQuaternion(M.quaternion)); }
+  }
+  fresh() { this.loose.clear(); this.snapped = false; for (const M of Object.values(this.bits || {})) { this.g.remove(M); M.geometry.dispose(); } this.bits = null; this.lost.clear(); this.whole.visible = true; this.setMud(0); }
   setMud(v) { this.mud = v; this.mat.userData.u.uMud.value = v; }
   show(v) { this.g.visible = v; }
   free() { this.fresh(); this.scene.remove(this.g); for (const i of [this.w, this.r, this.c]) i.dispose(); this.mat.dispose(); }
@@ -76,7 +99,7 @@ const E = new THREE.Euler(0, 0, 0, 'YXZ'), Q = new THREE.Quaternion(), X = new T
 
 // Panels and wheels bouncing over the land after a crash
 export class Debris {
-  constructor(world, scene, max = 70) { Object.assign(this, { world, scene, max, l: [] }); }
+  constructor(world, scene, max = 130) { Object.assign(this, { world, scene, max, l: [] }); }
   add(o, v, r, roll, own) { o.castShadow = true; this.scene.add(o); this.l.push({ o, v, r, roll, own, w: V().set(Math.random() - .5, Math.random() - .5, Math.random() - .5).multiplyScalar(roll ? 9 : 16), t: 0, life: 11 + Math.random() * 5, s: o.scale.clone() }); while (this.l.length > this.max) this.drop(0); }
   drop(i) { const [d] = this.l.splice(i, 1); this.scene.remove(d.o); if (d.own) d.o.geometry.dispose(); }
   update(dt) {

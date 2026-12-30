@@ -1,7 +1,7 @@
 // One car's physics: a stiff body on four springs. Runs on the phone of whoever drives it, 120 times a second.
 // The car's own axes: +z is forward, +y is up, +x is the driver's left.
 import * as THREE from 'three';
-import { clamp, lerp, smooth } from './util.js';
+import { clamp, lerp, smooth, rng } from './util.js';
 import { PANELS } from './specs.js';
 
 export const G = 10.4, STEP = 1 / 120;
@@ -14,22 +14,28 @@ export const WHEELS = [[1, 0], [-1, 0], [1, 1], [-1, 1]]; // left/right, front/r
 // How a car's panels take a beating. The same hits give the same wreck on every phone.
 export class Shell {
   constructor(spec) { this.spec = spec; this.fresh(); }
-  fresh() { this.hp = {}; for (const p of PANELS) this.hp[p[0]] = p[4]; this.gone = new Set(); this.dmg = 0; this.wreck = false; }
-  // hit: { p: [x,y,z] where, d: [x,y,z] the way it was pushed, v: how hard (m/s), h: damage 0..1 }. Returns what falls off.
+  fresh() { this.hp = {}; for (const p of PANELS) this.hp[p[0]] = p[4]; this.gone = new Set(); this.loose = new Set(); this.dmg = 0; this.wreck = false; }
+  // hit: { p: [x,y,z] where, d: [x,y,z] the way it was pushed, v: how hard (m/s), h: damage 0..1, k: a random number }.
+  // No two crashes break a car the same way, but k makes the pieces the same on every phone. Returns what falls off.
   take(hit) {
-    const [w, lo, hi, l] = this.spec.box, off = [], shred = hit.v * Math.sqrt(hit.h / Math.max(.01, harm(hit.v, 1)));
+    const [w, lo, hi, l] = this.spec.box, off = [], R = rng(hit.k || 1), shred = hit.v * Math.sqrt(hit.h / Math.max(.01, harm(hit.v, 1)));
     this.dmg = Math.min(1, this.dmg + hit.h);
-    for (const [name, x, y, z] of PANELS) {
-      if (this.gone.has(name)) continue;
+    for (const [name, x, y, z, max] of PANELS) {
+      const luck = .45 + R() * 1.25; if (this.gone.has(name)) continue;
       const d = Math.hypot(hit.p[0] - x * w, (hit.p[1] - lerp(lo, hi, y)) * .8, hit.p[2] - z * l), near = 1 - smooth(.5, 2.1 + hit.h, d);
-      this.hp[name] -= hit.h * (near * 1.9 + .22);
-      if (this.hp[name] <= 0) { this.gone.add(name); off.push(name); }
+      this.hp[name] -= Math.min(hit.h, 1.1) * (near * 1.7 + .14) * luck;
+      if (this.hp[name] <= 0) { this.gone.add(name); this.loose.delete(name); off.push(name); }
+      else if (this.hp[name] < max * .6 && !name.startsWith('wheel')) this.loose.add(name);
     }
-    if (this.dmg >= 1 || [0, 1, 2, 3].some(i => this.gone.has('wheel' + i))) this.wreck = true;
-    // a really fast crash rips off nearly everything
-    if (this.wreck && shred > 19) for (const [name] of PANELS) if (!this.gone.has(name)) { const far = Math.sin(hit.v * 91 + name.length * 7 + name.charCodeAt(name.length - 1)); if (far > (shred > 26 ? -.7 : -.1)) { this.gone.add(name); off.push(name); } }
-    return off;
+    if (this.dmg >= 1 || this.wheelsOff) this.wreck = true;
+    // the faster the crash, the more gets ripped off, but how much is always a surprise
+    if (this.wreck && shred > 17) { const keep = clamp((40 - shred) / 30, .08, .75) * (.45 + R() * 1.1); for (const [name] of PANELS) { const r = R(); if (!this.gone.has(name) && r > keep) { this.gone.add(name); this.loose.delete(name); off.push(name); } } }
+    hit.shred = shred; return off;
   }
+  drop(name) { this.gone.add(name); this.loose.delete(name); }
+  get wheelsOff() { let n = 0; for (let i = 0; i < 4; i++) if (this.gone.has('wheel' + i)) n++; return n; }
+  // one or two wheels short, the engine still pulls a little
+  get dead() { return this.wreck && (this.dmg >= 1 || this.wheelsOff > 2); }
 }
 export const harm = (v, tough) => v < 3.2 ? 0 : (v - 3.2) ** 2 * .0062 / tough;
 
@@ -72,19 +78,19 @@ export class Car {
   settle(dt) {
     const a = this.acc; if (!a || (a.t += dt) < .07) return; this.acc = null;
     qi.copy(this.q).conjugate(); const p = a.p.multiplyScalar(1 / a.v).applyQuaternion(qi), v = a.d.length(), d = a.d.normalize().applyQuaternion(qi), h = harm(v, this.spec.tough) * (this.shellHarm ?? 1), R = q => Math.round(q * 100) / 100;
-    const hit = { p: p.toArray().map(R), d: d.toArray().map(R), v: R(v), h: R(h) };
+    const hit = { p: p.toArray().map(R), d: d.toArray().map(R), v: R(v), h: R(h), k: 1 + Math.floor(Math.random() * 1e6) };
     if (hit.h > 0 && !this.shell.wreck) { this.pull = clamp(this.pull + (hit.p[0] > 0 ? 1 : -1) * hit.h * .8, -1, 1); hit.off = this.shell.take(hit); hit.wreck = this.shell.wreck; }
     this.hits.push(hit);
   }
 
   step(dt, input) {
-    const { spec: s, world: W, v, w, p, q } = this, m = s.m, dmg = this.shell.dmg, dead = this.shell.wreck || input.off;
+    const { spec: s, world: W, v, w, p, q } = this, m = s.m, dmg = this.shell.dmg, dead = this.shell.dead || input.off, limp = this.shell.wreck ? .4 : 1;
     up.set(0, 1, 0).applyQuaternion(q); fwd.set(0, 0, 1).applyQuaternion(q);
     const vf = v.dot(fwd), av = Math.abs(vf), boost = this.help === 2 ? 1.08 : 1, top = s.top * (this.help === 2 ? 1.04 : 1) * (1 - .12 * dmg);
     // steering: less lock at speed; a bent car pulls to one side
     const lock = lerp(s.turn, .085, smooth(3, 36, av) ** .62) * TUNE.steer, want = clamp(input.steer, -1, 1) * lock + this.pull * .045 * smooth(4, 20, av);
     this.steer += clamp(want - this.steer, -2.6 * dt, 2.6 * dt);
-    const pw = m * s.pw * TUNE.power * boost * (1 - .35 * dmg); let drive = 0, brake = 0;
+    const pw = m * s.pw * TUNE.power * boost * (1 - .35 * dmg) * limp; let drive = 0, brake = 0;
     if (!dead) { drive = input.gas * Math.min(m * 9 * TUNE.power, pw / Math.max(av, 1)); if (input.brake > 0) { if (vf > 1.2) { brake = input.brake; drive = 0; } else drive = -input.brake * m * 5 * clamp(1 + vf / 9, 0, 1); } if (drive > 0 && vf < -1) brake = input.gas; }
     else brake = .25;
     this.gas = dead ? 0 : input.gas; this.rpm = clamp(av / top, 0, 1.1);
@@ -166,7 +172,7 @@ export class Car {
 
 // Driving help. Changes what the thumbs ask for, never the physics.
 export function assist(car, input, lv, s) {
-  const W = car.world, L = W.L, v = car.speed, out = { ...input }; if (!lv || car.shell.wreck) return out;
+  const W = car.world, L = W.L, v = car.speed, out = { ...input }; if (!lv || car.shell.dead) return out;
   // slow down for what is coming
   let worst = 99; for (let d = 4; d < 14 + v * 2.1; d += 5) { const k = Math.abs(W.curve[Math.round(s + d) % L]); if (k > .008) worst = Math.min(worst, Math.sqrt((lv === 2 ? 6 : 8.6) / k + 2 * (lv === 2 ? 4.5 : 6) * d)); }
   const k = W.cell(car.p.x, car.p.z), off = Math.abs(W.D[k]);
