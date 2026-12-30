@@ -27,6 +27,7 @@ Each phone computes only its own car and sends 38 bytes, 20 times a second. `ser
 
 - `/?as=2` is a second pretend phone.
 - `/test/party.html` runs two phones and a TV in one race: `pump(); bots(); watch(); report()`, and `lag(80,35)` for slow internet. `ram('rear')`, `'head'`, `'side'` or `'swipe'` crashes the two cars and says what each phone felt.
+- `/test/drive.html`: `await import('/test/brake.js'); stops()` says how far each car needs to stop, straight and while swerving.
 - `/test/cars.html`: `await import('/test/carspeed.js'); await carSpeed()` times drawing four cars up close and far away, denting them and building them.
 - `/test/smooth.html`: `test(net, options)` measures how smoothly another car moves on a bad connection.
 - `/test/drive.html`: `lap(car, help)` drives a lap without drawing and says how bumpy it was; `rough(roll, dip, fine)` tries other bumps. `/test/view.html`, `/test/cars.html` and `/test/map.html` are for looking. In `view.html`, `await import('/test/speed.js'); await speed()` gives the graphics card's time for five views: run it before and after any change to the graphics.

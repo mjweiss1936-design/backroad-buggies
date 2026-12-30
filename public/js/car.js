@@ -6,7 +6,7 @@ import { PANELS } from './specs.js';
 
 export const G = 10.4, STEP = 1 / 120;
 // 1 is normal. Only the test drive changes these.
-export const TUNE = { spring: 1, damp: 1, grip: 1, steer: 1, power: 1, gravity: 1, camera: 1 };
+export const TUNE = { spring: 1, damp: 1, grip: 1, steer: 1, power: 1, gravity: 1, camera: 1, brake: 1 };
 export const resetTune = () => { for (const k in TUNE) TUNE[k] = 1; };
 const V = () => new THREE.Vector3(), n = V(), hp = V(), up = V(), fwd = V(), side = V(), r = V(), vp = V(), f = V(), t1 = V(), t2 = V(), t3 = V(), qi = new THREE.Quaternion(), dq = new THREE.Quaternion();
 export const WHEELS = [[1, 0], [-1, 0], [1, 1], [-1, 1]]; // left/right, front/rear
@@ -37,6 +37,7 @@ export class Shell {
   // one or two wheels short, the engine still pulls a little
   get dead() { return this.wreck && (this.dmg >= 1 || this.wheelsOff > 2); }
 }
+const STOP = 8; // how much the brakes add, in m/s2
 const CAR_HURT = 1.2; // hitting each other should show
 export const harm = (v, tough) => v < 3.2 ? 0 : (v - 3.2) ** 2 * .0062 / tough;
 
@@ -45,7 +46,7 @@ export class Car {
     this.world = world; this.p = V(); this.v = V(); this.w = V(); this.q = new THREE.Quaternion(); this.set(spec);
   }
   set(spec) {
-    this.spec = spec; this.shell = new Shell(spec); this.steer = 0; this.rpm = 0; this.gas = 0; this.hits = []; this.acc = null; this.pull = 0; this.help = 0; this.over = 0; this.slide = 0; this.wet = 0; this.air = 0; this.on = 0; this.level = 0;
+    this.spec = spec; this.shell = new Shell(spec); this.steer = 0; this.rpm = 0; this.gas = 0; this.hits = []; this.acc = null; this.pull = 0; this.help = 0; this.over = 0; this.slide = 0; this.wet = 0; this.air = 0; this.on = 0; this.halt = 0; this.level = 0;
     const [w, lo, hi, l] = spec.box, m = spec.m, h = hi - lo;
     this.I = [m * (h * h + 4 * l * l) / 12 * 1.15, m * (4 * w * w + 4 * l * l) / 12 * 1.1, m * (h * h + 4 * w * w) / 12 * 1.5];
     this.k = m / 4 * (Math.PI * 2 * spec.freq) ** 2; this.c = 2 * spec.damp * Math.sqrt(this.k * m / 4);
@@ -92,7 +93,7 @@ export class Car {
     const lock = lerp(s.turn, .085, smooth(3, 36, av) ** .62) * TUNE.steer, want = clamp(input.steer, -1, 1) * lock + this.pull * .045 * smooth(4, 20, av);
     this.steer += clamp(want - this.steer, -2.6 * dt, 2.6 * dt);
     const pw = m * s.pw * TUNE.power * boost * (1 - .35 * dmg) * limp; let drive = 0, brake = 0;
-    if (!dead) { drive = input.gas * Math.min(m * 9 * TUNE.power, pw / Math.max(av, 1)); if (input.brake > 0) { if (vf > 1.2) { brake = input.brake; drive = 0; } else drive = -input.brake * m * 5 * clamp(1 + vf / 9, 0, 1); } if (drive > 0 && vf < -1) brake = input.gas; }
+    if (!dead) { drive = input.gas * Math.min(m * 9 * TUNE.power, pw / Math.max(av, 1)); if (input.brake > 0) { if (vf > 1.2) { brake = input.brake; drive = 0; this.halt = .4; } else if ((this.halt -= dt) > 0) { brake = input.brake; drive = 0; } else drive = -input.brake * m * 5 * clamp(1 + vf / 9, 0, 1); } if (drive > 0 && vf < -1) brake = input.gas; }
     else brake = .25;
     this.gas = dead ? 0 : input.gas; this.rpm = clamp(av / top, 0, 1.1);
     f.copy(v).multiplyScalar(-m * s.pw / (top * top * top) * v.length() * .93); f.y -= m * G * TUNE.gravity; v.addScaledVector(f, dt / m);
@@ -126,6 +127,8 @@ export class Car {
       f.copy(t1).multiplyScalar(fx * dt).addScaledVector(side, fy * dt); r.addScaledVector(up, (t + (-o.y)) * lift); this.push(r, f);
       o.turn = a; o.spin += (fxu * drive > 0 && Math.abs(fxu) > .95 ? Math.max(vl, 11) : brake && av > 4 ? vl * .45 : vl) / o.r * dt;
     }
+    // The brakes are far better than real ones on dirt. The extra goes straight against the way the car moves, not through the tyres, so it can't tip the car and the tyres stay free to steer.
+    if (brake && on && !dead) { const x = STOP * TUNE.brake * brake * on / 4 * (wet > .05 ? .7 : 1) * smooth(0, 4, av) * dt, sp = Math.hypot(v.x, v.z), keep = 1 - Math.min(x, sp) / Math.max(sp, .01); v.x *= keep; v.z *= keep; if (av > 7) slide = Math.max(slide, brake * .45); }
     this.on = on; this.slide = slide; this.wet = wet; this.air = on ? 0 : this.air + dt;
     // keeps the car pointing where it is steered, so a slide can be caught
     if (on > 1 && !dead) {

@@ -31,12 +31,12 @@ float gRough = mix(vM.x, .52, bare); gRough = clamp(gRough + (n0.g - .5) * .22 *
 `;
 export function material(paint, o = {}) {
   // the driver's own car gets a layer of worn lacquer; the others do without
-  const { hero, ...rest } = o, mat = new (hero ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial)({ vertexColors: true, side: THREE.DoubleSide, envMapIntensity: 1.15, ...(hero ? { clearcoat: .55, clearcoatRoughness: .2 } : {}), ...rest }), u = mat.userData.u = { uPaint: { value: new THREE.Color(paint) }, uMud: { value: .14 }, tN: { value: detail() } };
+  const { hero, ...rest } = o, mat = new (hero ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial)({ vertexColors: true, side: THREE.DoubleSide, envMapIntensity: 1.15, ...(hero ? { clearcoat: .55, clearcoatRoughness: .2 } : {}), ...rest }), u = mat.userData.u = { uPaint: { value: new THREE.Color(paint) }, uMud: { value: .14 }, uStop: { value: 0 }, tN: { value: detail() } };
   mat.onBeforeCompile = s => {
     Object.assign(s.uniforms, u); s.vertexShader = 'attribute vec4 mat; attribute float ao; varying vec4 vM; varying vec3 vO, vN; varying float vA, vI;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvM = mat; vO = position; vN = normal; vA = ao; vI = 0.;\n#ifdef USE_INSTANCING\nvI = 1.;\n#endif');
-    s.fragmentShader = 'uniform vec3 uPaint; uniform float uMud; uniform sampler2D tN; varying vec4 vM; varying vec3 vO, vN; varying float vA, vI; float gMud, gFilm, gBare;\n' + s.fragmentShader
+    s.fragmentShader = 'uniform vec3 uPaint; uniform float uMud, uStop; uniform sampler2D tN; varying vec4 vM; varying vec3 vO, vN; varying float vA, vI; float gMud, gFilm, gBare;\n' + s.fragmentShader
       .replace('#include <color_fragment>', '#include <color_fragment>\n' + WORN)
-      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n#ifdef USE_CLEARCOAT\nmaterial.clearcoat *= max(vM.z, glass) * (1. - gFilm) * (1. - gBare) * vA;\n#endif').replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(gRough, .95, gFilm);').replace('#include <metalnessmap_fragment>', 'float metalnessFactor = mix(vM.y, .75, bare) * (1. - gFilm) * (1. - rust);').replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += diffuseColor.rgb * vM.w * 1.6;')
+      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n#ifdef USE_CLEARCOAT\nmaterial.clearcoat *= max(vM.z, glass) * (1. - gFilm) * (1. - gBare) * vA;\n#endif').replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(gRough, .95, gFilm);').replace('#include <metalnessmap_fragment>', 'float metalnessFactor = mix(vM.y, .75, bare) * (1. - gFilm) * (1. - rust);').replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += diffuseColor.rgb * vM.w * 1.6 + vec3(.75, 0., .012) * uStop * step(.31, vM.w) * step(vM.w, .33);')
       .replace('#include <aomap_fragment>', 'reflectedLight.indirectDiffuse *= mix(.45, 1., vA); reflectedLight.indirectSpecular *= vA * vA;');
   }; return mat;
 }
@@ -123,6 +123,8 @@ export class CarView {
   setMud(v) { this.mud = v; this.mat.userData.u.uMud.value = .14 + v * .86; } // never quite clean
   // d: how far away it looks, in metres
   away(d) { const far = d > (this.far ? 30 : 34); if (far === !!this.far) return; this.far = far; this.whole.geometry = far ? this.P.far : this.P.whole; this.w.geometry = far ? once().wheelFar : once().wheel; }
+  // brake lights
+  stop(on) { this.mat.userData.u.uStop.value = on ? 1 : 0; }
   show(v) { this.g.visible = v; }
   free() { this.fresh(); this.scene.remove(this.g); for (const i of [this.w, this.r, this.c]) i.dispose(); this.mat.dispose(); }
 }

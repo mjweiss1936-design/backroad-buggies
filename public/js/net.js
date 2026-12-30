@@ -51,7 +51,7 @@ export class Rival {
   hear(s, now) {
     const old = this.s; if (old && ((s.t - old.t) | 0) <= 0) return; const first = !old || now - this.seen > 3000; s.rel = s.p.y - this.world.height(s.p.x, s.p.z);
     if (first) this.pull = 0; else { // is it speeding up or braking? A sudden change is a crash, not a pedal.
-      const gap = ((s.t - old.t) | 0) / 1000, a = (s.v.length() - old.v.length()) / Math.max(.02, gap); this.pull += ((Math.abs(a) < 14 ? a : 0) - this.pull) * .4;
+      const gap = ((s.t - old.t) | 0) / 1000, a = (s.v.length() - old.v.length()) / Math.max(.02, gap); this.pull += ((Math.abs(a) < 20 ? a : 0) - this.pull) * .4;
       const k = this.kick; if (k && (((s.t - k.t) | 0) > k.wait || dv.copy(s.v).sub(old.v).dot(k.v) > k.v.lengthSq() * .4)) this.kick = null;
     }
     this.s = s; this.seen = now; this.dist = s.dist; this.lag = this.age(now) + this.late; this.rebase(first ? now : this.when ?? now, first);

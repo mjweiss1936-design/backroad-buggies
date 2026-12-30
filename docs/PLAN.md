@@ -9,6 +9,7 @@ Decided by the user on 2026-12-29:
 - Physics run on each phone; only positions and small events are sent.
 - Real crashes with crumpling panels. Cars can be ripped to shreds at high speed. A damaged car is swapped for a new one after 5 seconds, sooner for little kids.
 - The whole car can fly apart in random pieces: side panels, lost wheels, a smoking engine.
+- Brakes are very strong (100 km/h to nothing in about 27 m) and leave the steering free, so a crash can be avoided. Brake lights warn whoever is behind.
 - Each player picks their own driving help, and everybody can see it.
 - The road should be a little bumpy (asked for after the first drive). `ROUGH` in `world.js` sets how much.
 - TV is optional. Camera behind the car only. Autumn mountains.

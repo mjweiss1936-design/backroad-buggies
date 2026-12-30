@@ -2,7 +2,7 @@
 import { TUNE, resetTune, harm } from './car.js';
 import { VALLEYS } from './world.js';
 import { el, put, button } from './ui.js';
-const FEEL = [['spring', 'Spring stiffness', .5, 2], ['damp', 'Bounce control', .4, 2.5], ['grip', 'Grip', .5, 1.6], ['steer', 'Steering', .6, 1.6], ['power', 'Power', .5, 1.8], ['gravity', 'Gravity', .4, 1.5], ['camera', 'Camera distance', .6, 1.8]];
+const FEEL = [['spring', 'Spring stiffness', .5, 2], ['damp', 'Bounce control', .4, 2.5], ['grip', 'Grip', .5, 1.6], ['steer', 'Steering', .6, 1.6], ['power', 'Power', .5, 1.8], ['brake', 'Brakes', 0, 2], ['gravity', 'Gravity', .4, 1.5], ['camera', 'Camera distance', .6, 1.8]];
 export class TestDrive {
   constructor(app) {
     this.app = app; this.frames = []; try { Object.assign(TUNE, Object.fromEntries(Object.entries(JSON.parse(localStorage.getItem('bb-tune')) || {}).filter(([k, v]) => k in TUNE && Number.isFinite(v)))); } catch {}
