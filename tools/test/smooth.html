@@ -1,0 +1,16 @@
+<!doctype html><meta charset=utf-8><script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js"}}</script><body><pre id=o>…</pre>
+<script type=module>
+// How smooth does a rival look over a bad connection? test(net, o) drives a car, sends it through a pretend
+// internet and measures every frame: err = distance from the truth, chop = unevenness of the motion the eye sees (cm per frame, 60 a second).
+import * as THREE from 'three';import {World} from '/js/world.js';import {Car,assist,STEP} from '/js/car.js';import {CARS} from '/js/specs.js';import {rng} from '/js/util.js';
+const W=window.W=new World(),V=()=>new THREE.Vector3();
+const drive=(secs,ci,at)=>{const c=new Car(W,CARS[ci]);c.put(W.spot(at));c.help=1;let s=at,out=[];for(let i=0;i<secs*120;i++){const f=c.forward(V()),v=c.speed,q=W.spot(s+6+v*.55,Math.sin(i/400)*2),e0=Math.atan2(q.x-c.p.x,q.z-c.p.z)-Math.atan2(f.x,f.z),e=Math.atan2(Math.sin(e0),Math.cos(e0));c.step(STEP,assist(c,{steer:Math.max(-1,Math.min(1,-e*(2.2+v*.08))),gas:1,brake:0},1,s));c.hits.length=0;s=W.nearest(c.p.x,c.p.z,0,W.L*2,s%W.L)[0]%W.L;out.push({p:c.p.clone(),v:c.v.clone(),q:c.q.clone(),w:c.w.clone(),steer:c.steer,on:c.on})}return out};
+const runs={};
+window.test=(net,o={})=>{const{ci=0,at=300,secs=50,base=60,jit=30,stall=.02,old=false,shake=3,far=0,jump=0}=o,key=ci+','+at,path=runs[key]||=drive(secs,ci,at),R=rng(5),T0=1e12,mail=[];let arr=0;
+ for(let t=0;t<secs*1000-100;t+=50){const k=Math.floor(t/1000*120),s=path[Math.min(k,path.length-1)],d=base+R()*jit*2+(R()<stall?250:0);arr=Math.max(arr,t+d);mail.push([arr,net.pack({t:T0+Math.floor(k/120*1000),p:jump&&t%10000>5000?s.p.clone().add({x:jump,y:0,z:0}):s.p,v:s.v,q:s.q,w:s.w,steer:s.steer/.45,gas:1,dmg:0,dist:0,flags:s.on?1:0})])}
+ const view={p:V(),q:new THREE.Quaternion(),mud:0,show(){},settle(){},setMud(){},fresh(){}},r=new net.Rival(0,CARS[ci],view,W),beat=old?null:new net.Beat(),P=[],E=[],A=[],Y=[];let last=0;
+ for(let i=0;i<secs*60-10;i++){const show=i*1000/60,js=show+R()*shake,now=Math.floor(T0+js),dt=1/60;while(mail.length&&mail[0][0]<=js){const s=net.unpack(mail.shift()[1]);r.hear(s,beat?beat.t??now:now)}if(beat)beat.tick(now,dt);r.update(beat?beat.t:now,dt,far);const k=show/1000*120,a=path[Math.round(k)];if(!a)break;P.push([view.p.clone(),a.p,view.q.clone(),a.q]);if(i>120){E.push(view.p.distanceTo(a.p));Y.push(view.q.angleTo(a.q)*57.3)}}
+ const C=[],Cr=[];for(let i=121;i<P.length-1;i++){const f=(j)=>V().copy(P[i+1][j]).add(P[i-1][j]).addScaledVector(P[i][j],-2).length()*100;C.push(f(0));Cr.push(f(1))}const q=(l,p)=>+[...l].sort((a,b)=>a-b)[Math.floor(l.length*p)].toFixed(1);
+ return{err:[q(E,.5)*100|0,Math.round([...E].sort((a,b)=>a-b)[Math.floor(E.length*.95)]*100)],chop:[q(C,.5),q(C,.95),q(C,.995)],real:[q(Cr,.5),q(Cr,.95),q(Cr,.995)],deg:[q(Y,.5),q(Y,.95)],max:q(C,.9999)}};
+window.ready=1;document.getElementById('o').textContent='ready';
+</script>

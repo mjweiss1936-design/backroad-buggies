@@ -37,6 +37,7 @@ export class Shell {
   // one or two wheels short, the engine still pulls a little
   get dead() { return this.wreck && (this.dmg >= 1 || this.wheelsOff > 2); }
 }
+const CAR_HURT = 1.2; // hitting each other should show
 export const harm = (v, tough) => v < 3.2 ? 0 : (v - 3.2) ** 2 * .0062 / tough;
 
 export class Car {
@@ -67,7 +68,7 @@ export class Car {
     const vn = vp.dot(n); if (vn >= 0) return 0;
     const m = this.spec.m, kn = 1 / m + im + t1.copy(this.twist(r, n, t2)).cross(r).dot(n), j = -(1 + e) * vn / kn;
     f.copy(vp).addScaledVector(n, -vn); const vt = f.length(); if (vt > .01) f.multiplyScalar(-Math.min(mu * j, vt * m * .4) / vt);
-    f.addScaledVector(n, j); this.push(r, f); this.bump(r, n, j / m); return j / m;
+    f.addScaledVector(n, j); this.push(r, f); this.bump(r, n, j / m * (other ? CAR_HURT : 1)); return j / m;
   }
   // gather one crash out of the many small touches it is made of
   bump(r, n, dv) {
@@ -154,7 +155,7 @@ export class Car {
       this.touch(r, n, .16, .35); p.addScaledVector(n, Math.min(pen, .5) * .35);
     });
   }
-  // Another car, wherever this phone believes it to be. o: { p, v, q, spec }. Returns the push it gets, or null.
+  // Another car, wherever this phone believes it to be. o: { p, v, q, spec }. Returns the push that car gets from mine, or null.
   clash(o) {
     const { p, q, spec: s } = this; if (p.distanceToSquared(o.p) > 50) return null;
     const S = [-1, -.33, .33, 1], ra = s.box[0], rb = o.spec.box[0], la = s.box[3] - ra, lb = o.spec.box[3] - rb, ya = (s.box[1] + s.box[2]) * .32, yb = (o.spec.box[1] + o.spec.box[2]) * .32; let best = 0, A = V(), B = V();
@@ -167,7 +168,7 @@ export class Car {
     return { j: j.toArray().map(v => Math.round(v)), r: at.toArray().map(v => Math.round(v * 100) / 100), hard };
   }
   // the other phone felt the crash first
-  shove(j, at) { const J = V().fromArray(j), k = J.length() / this.spec.m; if (k > 45) J.multiplyScalar(45 / k); r.fromArray(at); if (r.length() > 5) r.setLength(2); this.push(r, J); this.bump(r, J.normalize(), Math.min(k, 45)); }
+  shove(j, at) { const J = V().fromArray(j), k = J.length() / this.spec.m; if (k > 45) J.multiplyScalar(45 / k); r.fromArray(at); if (r.length() > 5) r.setLength(2); this.push(r, J); this.bump(r, J.normalize(), Math.min(k, 45) * CAR_HURT); }
 }
 
 // Driving help. Changes what the thumbs ask for, never the physics.
