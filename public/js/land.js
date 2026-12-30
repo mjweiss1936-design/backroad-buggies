@@ -1,7 +1,8 @@
 // Draws the land and the water.
 import * as THREE from 'three';
 import { N, CELL, SIZE, HALF, SUN } from './world.js';
-import { detail, uT } from './look.js';
+import { detail, grit, uT, SKYCOL } from './look.js';
+import { MIRROR, mirrorMap, ripples } from './water.js';
 
 export const tex = (data, o = {}) => { const t = new THREE.DataTexture(data, N, N, o.format || THREE.RGBAFormat, o.type || THREE.UnsignedByteType); t.magFilter = o.near ? THREE.NearestFilter : THREE.LinearFilter; t.minFilter = o.near ? THREE.NearestFilter : THREE.LinearMipmapLinearFilter; t.generateMipmaps = !o.near; if (!o.near) t.anisotropy = 4; t.needsUpdate = true; return t; };
 const patch = (m, f) => { m.onBeforeCompile = f; return m; };
@@ -11,9 +12,10 @@ export function maps(w) { return w.maps ||= { A: tex(w.texA), B: tex(w.texB), H:
 function ground(w) {
   const { A, B } = maps(w);
   return patch(new THREE.MeshLambertMaterial(), s => {
-    Object.assign(s.uniforms, { tA: { value: A }, tB: { value: B }, tN: { value: detail() } });
+    Object.assign(s.uniforms, { tA: { value: A }, tB: { value: B }, tN: { value: detail() }, tG: { value: grit() }, tW: { value: ripples() }, tM: { value: mirrorMap(w) }, uT });
     s.vertexShader = 'varying vec3 vP;\n' + s.vertexShader.replace('#include <begin_vertex>', 'vec3 transformed = position; vP = position;');
-    s.fragmentShader = 'uniform sampler2D tA, tB, tN; varying vec3 vP; float gSun, gWet; vec3 gR;\n' + s.fragmentShader
+    s.fragmentShader = 'uniform sampler2D tA, tB, tN, tG, tW; uniform float uT; varying vec3 vP; float gSun, gWet; vec3 gR;\n' + s.fragmentShader
+      .replace('#include <fog_pars_fragment>', '#include <fog_pars_fragment>\n' + SKYCOL + MIRROR)
       .replace('#include <normal_fragment_begin>', `
   vec3 normal = normalize((viewMatrix * vec4(gN, 0.)).xyz), nonPerturbedNormal = normal; float faceDirection = 1.;`)
       .replace('#include <map_fragment>', `
@@ -25,20 +27,40 @@ function ground(w) {
   // grass and fallen leaves
   vec3 grass = mix(vec3(.205, .185, .062), vec3(.36, .265, .085), smoothstep(.3, .72, big.r * .55 + mid.r * .5)); grass = mix(grass, vec3(.13, .16, .05), smoothstep(.55, .8, big.g * .5 + mid.g * .4 + b.g * .5) * .7); grass *= .72 + .56 * mix(.5, fine.g, nearby * .8 + .2);
   float litter = b.b * smoothstep(.62 - b.b * .45, .75, fine.r * .5 + mid.g * .5 + .12); grass = mix(grass, mix(vec3(.42, .17, .035), vec3(.55, .34, .06), fine.b), litter * .75);
-  // rock: streaks lie level, and the sides are drawn from the side
-  vec3 an = abs(gN); vec2 sp = an.x > an.z ? vP.zy : vP.xy; float wz = smoothstep(-.12, .12, an.x - an.z); vec2 wa = (big.rg - .5) * 9. + (mid.rg - .5) * 2.; vec4 r0 = mix(texture2D(tN, (vP.xy + wa) * .0125), texture2D(tN, (vP.zy + wa) * .0125), wz), r1 = mix(texture2D(tN, (vP.xy + wa) * vec2(.05, .03)), texture2D(tN, (vP.zy + wa) * vec2(.05, .03)), wz), r2 = mix(texture2D(tN, (vP.xy + wa * .3) * .12), texture2D(tN, (vP.zy + wa * .3) * .12), wz);
-  float band = .5 + .5 * sin(vP.y * .42 + wa.x * .9 + r0.r * 7.), crack = smoothstep(.0, .055, abs(r1.r - .5)) * smoothstep(0., .04, abs(r0.g - .5) + .012), strata = r0.r * .35 + r1.r * .3 + r2.g * .22 + band * .17 + r1.a * .1; vec3 rock = mix(vec3(.125, .115, .11), vec3(.40, .35, .295), smoothstep(.36, .78, strata)); rock = mix(rock, vec3(.40, .245, .14), smoothstep(.5, .72, r0.b * .3 + r0.r * .6 + band * .15) * .5); rock *= (.55 + .45 * crack) * (.82 + .3 * r2.r); rock = mix(rock, vec3(.15, .165, .07), smoothstep(.55, .8, gN.y) * smoothstep(.4, .6, mid.r) * .7);
-  float rk = smoothstep(.30, .62, b.r + (mid.r - .5) * .45 + (r2.g - .5) * .2);
-  vec3 c = mix(grass, rock, rk);
-  // the road: packed tracks, loose stones between them, a ragged grassy edge
-  float edge = 5.9 + (fine.r - .5) * 1.5 + (mid.g - .5) * 1.4, onr = 1. - smoothstep(edge - .8, edge + .7, side), ruts = exp(-pow((side - 1.55 - (big.g - .5) * .8) / .62, 2.));
-  vec3 dirt = mix(vec3(.335, .215, .118), vec3(.445, .315, .185), mid.r * .7 + big.g * .3); dirt *= .78 + .44 * mix(.5, fine.g, .35 + nearby * .65); dirt = mix(dirt, vec3(.47, .40, .32) * (.7 + fine.g * .6), smoothstep(.35, .7, fine.b) * (1. - ruts) * .55 * nearby); dirt *= 1. - ruts * .27; dirt = mix(dirt, grass * 1.05, (1. - smoothstep(.15, .75, side + (fine.r - .5) * .9)) * smoothstep(.42, .6, mid.r) * .55);
-  float pud = onr * smoothstep(.53, .62, big.b * .35 + big.r * .5 + mid.r * .22 + ruts * .13 - .06) * smoothstep(.2, .7, ruts + .15) * smoothstep(.985, .998, gN.y + .012); dirt *= 1. - pud * .55; c = mix(c, dirt, onr); c = mix(c, dirt * .9, (1. - smoothstep(6.5, 9.5, side)) * .4 * (1. - onr) * (1. - rk));
-  float wet = b.g; c = mix(c, c * vec3(.42, .40, .38), smoothstep(.15, .7, wet)); c = mix(c, vec3(.20, .185, .15) * (.6 + fine.b * .9), smoothstep(.75, 1., wet) * .6); gWet = max(pud, smoothstep(.25, .7, wet) * .45);
+  float mud = 0., pud = 0., lodP = log2(length(fwidth(vP)) * .55 * 256. + .001); vec3 c = grass, dent = vec3(0.);
+  // rock, drawn from the side it faces. Only where there is any: it costs nine looks at a picture.
+  float rk = smoothstep(.30, .62, b.r + (mid.r - .5) * .45);
+  if (rk > .004) {
+    #define L(uv, s) textureLod(tN, (uv) * s, max(0., lodP + log2(s)))
+    vec3 an = abs(gN); float wz = smoothstep(-.12, .12, an.x - an.z); vec2 wa = (big.rg - .5) * 9.;
+    // seen from the side it faces; from both only where it turns the corner
+    bool two = wz > .03 && wz < .97; vec2 sq = wz > .5 ? vP.zy : vP.xy; vec4 r0 = L(sq + wa, .0071), r1 = L(sq + wa, .041), r2 = L(sq + wa * .3, .17); if (two) { vec2 so = wz > .5 ? vP.xy : vP.zy; float k = wz > .5 ? 1. - wz : wz; r0 = mix(r0, L(so + wa, .0071), k); r1 = mix(r1, L(so + wa, .041), k); r2 = mix(r2, L(so + wa * .3, .17), k); }
+    float bands = sin((vP.y + (r0.r - .5) * 34. + wa.x * .8) * .33) * .5 + .5, ledge = smoothstep(.2, .8, bands * .5 + r1.r * .35 + r2.r * .2), crack = 1. - .32 * smoothstep(.72, 1., textureLod(tW, sq * vec2(.021, .0085) + wa * .02 + (r1.rg - .5) * .05, max(0., lodP - 5.5)).a) * smoothstep(.42, .6, r0.g);
+    float tone = r0.r * .66 + r1.r * .2 + r2.r * .08 + ledge * .14; vec3 rock = mix(vec3(.155, .143, .134), vec3(.385, .34, .285), smoothstep(.3, .82, tone)); rock = mix(rock, vec3(.36, .235, .145), smoothstep(.52, .72, r0.g * .6 + r1.b * .3 + .08) * .45); rock *= crack * (.86 + .28 * mix(.5, r2.g, .4 + nearby * .6)) * (nearby > .01 ? .84 + .32 * mix(.5, L(sq, .63).r, nearby) : 1.);
+    rock = mix(rock, vec3(.15, .165, .07), smoothstep(.55, .8, gN.y) * smoothstep(.4, .6, mid.r) * .7); c = mix(c, rock, rk); dent += (vec3(r1.r - .5, (ledge - .5) * .7, r1.r - r0.g) * .8 + vec3(r2.r - .5, 0., r2.r - .5) * .55) * rk * (1. - smoothstep(150., 420., dist) * .7);
+  }
+  // the road: packed gravel, two worn tracks, loose stones pushed to the middle and the edges, puddles in the ruts
+  float edge = 5.9 + (fine.r - .5) * 1.5 + (mid.g - .5) * 1.4, onr = 1. - smoothstep(edge - .8, edge + .7, side), wet = b.g, bank = smoothstep(.62, .82, wet + (fine.r - .5) * .16);
+  vec4 g1 = texture2D(tG, vP.xz * .43), g2 = texture2D(tG, vP.xz * .083 + .3);
+  if (side < 11.) {
+    float ruts = exp(-pow((side - 1.55 - (big.g - .5) * .8) / .62, 2.)), loose = (1. - ruts) * (.35 + .65 * smoothstep(.35, .65, mid.g)); vec3 dirt = mix(vec3(.265, .172, .098), vec3(.40, .285, .172), mid.r * .7 + big.g * .3);
+    float stone = g1.a * mix(.18, 1., loose) * nearby; dirt *= .66 + .68 * mix(g2.b, g1.b, .25 + nearby * .5) * mix(1.25, 1., ruts); dirt = mix(dirt, mix(vec3(.235, .215, .195), vec3(.42, .37, .305), g1.b), stone * .55); dirt *= 1. - ruts * .24;
+    dirt = mix(dirt, grass * 1.05, (1. - smoothstep(.15, .75, side + (fine.r - .5) * .9)) * smoothstep(.42, .6, mid.r) * smoothstep(.4, .6, fine.g * .7 + g1.b * .3) * .6);
+    float hole = big.b * .35 + big.r * .5 + mid.r * .22 + ruts * .13 - .06 + (fine.r - .5) * .05 - g1.a * .012 * nearby; pud = onr * smoothstep(.575, .60, hole) * smoothstep(.2, .7, ruts + .15) * smoothstep(.985, .998, gN.y + .012); mud = onr * smoothstep(.525, .59, hole) * smoothstep(.1, .6, ruts + .15); dirt *= 1. - mud * .34; dirt = mix(dirt, vec3(.075, .058, .04), pud * .8);
+    c = mix(c, dirt, onr); c = mix(c, dirt * .9, (1. - smoothstep(6.5, 9.5, side)) * .4 * (1. - onr) * (1. - rk)); dent.xz -= (g1.rg - .5) * vec2(1.15) * mix(.3, 1., loose) * nearby * onr * (1. - pud) + (g2.rg - .5) * .3 * onr * (1. - pud);
+  }
+  // the banks and the bed: round stones, dark where the water reaches, with light dancing on them
+  if (wet > .15) {
+    vec4 g3 = texture2D(tG, vP.xz * .19 + .5); vec3 cob = mix(vec3(.10, .092, .075), mix(vec3(.17, .155, .13), vec3(.345, .31, .26), g3.b), g3.a); cob = mix(cob, vec3(.23, .15, .09), smoothstep(.55, .7, mid.g) * .4); float soaked = smoothstep(.86, .955, wet);
+    c = mix(c, c * vec3(.62, .58, .54), smoothstep(.2, .7, wet)); c = mix(c, cob, bank * mix(1., .55, onr)); c *= 1. - soaked * .42; dent.xz -= (g3.rg - .5) * 1.5 * bank * (.3 + .7 * nearby); mud = max(mud, soaked * .7);
+    if (wet > .992 && dist < 60.) { float l1 = texture2D(tW, vP.xz * .16 + uT * vec2(.05, .03)).a, l2 = texture2D(tW, vP.zx * .21 - uT * vec2(.04, .06)).a; c *= .88 + 1.3 * pow(min(l1, l2), 2.5) * nearby; }
+  }
+  gWet = pud;
   // little bumps
-  vec3 bump = vec3(texture2D(tN, vP.xz * .31 + vec2(.004, 0.)).g - fine.g, 0., texture2D(tN, vP.xz * .31 + vec2(0., .004)).g - fine.g); gN = normalize(gN - bump * (1.2 + rk * 1.5) * nearby * (1. - gWet) + (r2.rgb - .5) * rk * vec3(.7, .3, .7)); gR = reflect(normalize(vAir), gN);
+  gN = normalize(gN + dent * (1. - pud) - vec3(texture2D(tN, vP.xz * .31 + vec2(.004, 0.)).g - fine.g, 0., texture2D(tN, vP.xz * .31 + vec2(0., .004)).g - fine.g) * nearby * (1. - pud) * 1.2 * (1. - onr)); if (pud > 0.) gN = normalize(mix(gN, vec3(0., 1., 0.) + vec3(texture2D(tW, vP.xz * .3 + uT * .05).rg - .5, 0.).xzy * .05, pud)); gR = reflect(normalize(vAir), gN);
   float farShade = mix(1., b.a, smoothstep(50., 85., dist) * .75); gSun = a.a * farShade; diffuseColor.rgb = c * mix(.72, 1., b.a);`)
-      .replace('#include <opaque_fragment>', `float fr = gWet * (.05 + .95 * pow(1. - max(dot(-normalize(vAir), gN), 0.), 4.)); vec3 skyR = mix(vec3(.62, .66, .70), vec3(.10, .24, .52), pow(max(gR.y, 0.), .5)); outgoingLight = mix(outgoingLight, skyR, clamp(fr, 0., 1.)) + vec3(1., .8, .5) * pow(max(dot(gR, vec3(${SUN.map(v => v.toFixed(4)).join(',')})), 0.), 120.) * gWet * gSun * 4.;\n#include <opaque_fragment>`)
+      .replace('#include <opaque_fragment>', `outgoingLight += vec3(1., .8, .5) * pow(max(dot(gR, vec3(${SUN.map(v => v.toFixed(4)).join(',')})), 0.), 40.) * mud * (1. - pud) * gSun * .12;\n#include <opaque_fragment>`)
+      .replace('#include <fog_fragment>', `if (pud > .01) { vec3 e = -normalize(vAir); float fr = .03 + .97 * pow(1. - max(dot(e, gN), 0.), 4.); vec3 m = dist < 80. ? mirror(vP, gR, 11) : skyCol(gR); gl_FragColor.rgb = mix(gl_FragColor.rgb, m, clamp(fr * pud, 0., 1.)) + vec3(1., .88, .66) * pow(max(dot(gR, vec3(${SUN.map(v => v.toFixed(4)).join(',')})), 0.), 300.) * pud * gSun; }\n#include <fog_fragment>`)
       .replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replace('RE_Direct( directLight, geometryPosition', 'directLight.color *= gSun; RE_Direct( directLight, geometryPosition'));
   });
 }
@@ -55,7 +77,7 @@ export class Land {
       const W = Q + 1, p = new Float32Array((W * W + rim.length) * 3); let lo = 1e9, hi = -1e9; for (let b = 0; b < W; b++) for (let a = 0; a < W; a++) { const k = (b * W + a) * 3, gx = tx * Q + a, gz = tz * Q + b, h = w.H[gz * N + gx]; p[k] = gx * CELL - HALF; p[k + 1] = h; p[k + 2] = gz * CELL - HALF; lo = Math.min(lo, h); hi = Math.max(hi, h); }
       rim.forEach((r, j) => { const k = (W * W + j) * 3; p[k] = p[r * 3]; p[k + 1] = p[r * 3 + 1] - 5; p[k + 2] = p[r * 3 + 2]; });
       const at = new THREE.BufferAttribute(p, 3), c = new THREE.Vector3((tx + .5) * Q * CELL - HALF, (lo + hi) / 2, (tz + .5) * Q * CELL - HALF), sph = new THREE.Sphere(c, Math.hypot(Q * CELL * .71, (hi - lo) / 2 + 5)); const geos = buf.map(i => { const g = new THREE.BufferGeometry(); g.setAttribute('position', at); g.setAttribute('normal', at); g.setIndex(i); g.boundingSphere = sph; return g; });
-      const m = new THREE.Mesh(geos[3], mat); m.receiveShadow = true; m.matrixAutoUpdate = false; m.geos = geos; m.c = c; this.group.add(m); this.tiles.push(m);
+      const m = new THREE.Mesh(geos[3], mat); m.receiveShadow = true; m.matrixAutoUpdate = false; m.renderOrder = hi - lo > 34 ? -5 : 5; /* cliffs first, they hide what is behind; flat land after the trees that hide it */ m.geos = geos; m.c = c; this.group.add(m); this.tiles.push(m);
     }
   }
   update(p) { for (const m of this.tiles) { const d = Math.max(0, Math.hypot(m.c.x - p.x, m.c.z - p.z) - 45); m.geometry = m.geos[d < 55 ? 0 : d < 150 ? 1 : d < 340 ? 2 : 3]; } }
@@ -70,17 +92,4 @@ export function peaks(scene) {
   }
 }
 
-export function water(w, scene) {
-  const p = [], fl = [], i = [], add = (x, y, z, u, v, e) => { p.push(x, y, z); fl.push(u, v, e); return p.length / 3 - 1; };
-  for (const st of w.streams) { let last = null, run = 0; for (let k = 0; k < st.p.length - 5; k++) { const [x, z] = st.p[k], a = st.p[Math.max(0, k - 2)], b = st.p[k + 2]; let tx = b[0] - a[0], tz = b[1] - a[1]; const n = Math.hypot(tx, tz); tx /= n; tz /= n; run += 2; const row = []; for (const s of [-1, -.5, 0, .5, 1]) { const o = s * (st.w + 3.2); row.push(add(x - tz * o, st.level[k], z + tx * o, o, run, 1)); } if (last) for (let j = 0; j < 4; j++) i.push(last[j], row[j], last[j + 1], last[j + 1], row[j], row[j + 1]); last = row; } }
-  for (const q of w.ponds) { const c = add(q.x, q.level - .01, q.z, 0, 0, 0), ring = []; for (let k = 0; k < 28; k++) { const t = k / 28 * Math.PI * 2, r = q.r + 6; ring.push(add(q.x + Math.cos(t) * r, q.level - .01, q.z + Math.sin(t) * r, Math.cos(t) * r, Math.sin(t) * r, 0)); } ring.forEach((a, k) => i.push(c, ring[(k + 1) % 28], a)); }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('flow', new THREE.Float32BufferAttribute(fl, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(p.map((_, k) => k % 3 === 1 ? 1 : 0), 3)); g.setIndex(i);
-  const { B } = maps(w), m = patch(new THREE.MeshStandardMaterial({ color: '#23413f', roughness: .07, metalness: 0, transparent: true, side: THREE.DoubleSide, envMapIntensity: 1.5, depthWrite: false }), s => {
-    Object.assign(s.uniforms, { tN: { value: detail() }, tB: { value: B }, uT }); s.vertexShader = 'attribute vec3 flow; varying vec3 vF, vP;\n' + s.vertexShader.replace('#include <begin_vertex>', 'vec3 transformed = position; vF = flow; vP = position;');
-    s.fragmentShader = 'uniform sampler2D tN, tB; uniform float uT; varying vec3 vF, vP;\n' + s.fragmentShader
-      .replace('#include <normal_fragment_begin>', `vec2 q = vF.xy; float go = vF.z; vec2 d1 = vec2(0., -uT * 1.7) * go + uT * .12, n1 = texture2D(tN, (q * vec2(1., .6) + d1) * .11).rg - .5, n2 = texture2D(tN, (q.yx * vec2(.7, 1.) + d1.yx * 1.3) * .23 + .4).gr - .5; vec3 wn = normalize(vec3((n1.x + n2.x) * .42, 1., (n1.y + n2.y) * .42)); vec3 normal = normalize((viewMatrix * vec4(wn, 0.)).xyz), nonPerturbedNormal = normal; float faceDirection = 1.;`)
-      .replace('#include <map_fragment>', `float bed = texture2D(tB, (vP.xz + ${(HALF + CELL / 2).toFixed(1)}) / ${(N * CELL).toFixed(1)}).g; float deep = smoothstep(.45, 1., bed); vec4 ff = texture2D(tN, (vF.xy * vec2(1., .45) + vec2(0., -uT * 1.9 * vF.z)) * .2); float foam = smoothstep(.62, .8, ff.g * .6 + ff.r * .45) * vF.z * .55 + smoothstep(.55, .75, ff.g) * (1. - smoothstep(.45, .8, bed)) * .5; diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.86, .88, .86), foam); diffuseColor.a = clamp(.42 + deep * .42 + foam * .5, 0., 1.);`);
-  });
-  const mesh = new THREE.Mesh(g, m); mesh.receiveShadow = true; mesh.matrixAutoUpdate = false; mesh.renderOrder = 1; scene.add(mesh); return mesh;
-}
 export { patch, SUN, SIZE };

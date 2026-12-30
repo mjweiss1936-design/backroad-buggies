@@ -11,6 +11,7 @@ A 3D dirt road race for 1 to 8 phones. Buggies and trucks with springy suspensio
 |---|---|
 | `world.js` | the land, road, streams, trees and rocks, as numbers. Every phone builds the same one |
 | `look.js`, `land.js`, `wood.js`, `fx.js`, `stage.js` | drawing it, and drawing less on slow phones |
+| `water.js` | streams and ponds, wheel rings, and the cheap mirror that water and puddles share |
 | `specs.js` | the four cars, paints, helper levels and panels |
 | `car.js` | driving physics, crashes and driving help |
 | `shapes.js`, `cars.js` | what cars look like, dents, and parts flying off |
@@ -25,6 +26,7 @@ Each phone computes only its own car and sends 38 bytes, 20 times a second. `ser
 `python tools/dev_server.py`, then http://localhost:8780. It speaks the same protocol as `server/worker.js`; change both together.
 
 - `/?as=2` is a second pretend phone.
-- `/test/party.html` runs two phones and a TV in one race: `pump(); bots(); watch(); report()`, and `lag(80,35)` for slow internet.
-- `/test/drive.html`: `lap(car, help)` drives a lap without drawing. `/test/view.html`, `/test/cars.html` and `/test/map.html` are for looking.
+- `/test/party.html` runs two phones and a TV in one race: `pump(); bots(); watch(); report()`, and `lag(80,35)` for slow internet. `ram('rear')`, `'head'`, `'side'` or `'swipe'` crashes the two cars and says what each phone felt.
+- `/test/smooth.html`: `test(net, options)` measures how smoothly another car moves on a bad connection.
+- `/test/drive.html`: `lap(car, help)` drives a lap without drawing. `/test/view.html`, `/test/cars.html` and `/test/map.html` are for looking. In `view.html`, `await import('/test/speed.js'); await speed()` gives the graphics card's time for five views: run it before and after any change to the graphics.
 - `game.step(seconds)` runs the phone page by hand.

@@ -5,6 +5,7 @@ import { N, CELL, HALF, SUN, ROAD_W } from './world.js';
 import { rng, noise, clamp, TAU } from './util.js';
 import { detail, uT } from './look.js';
 import { patch, maps } from './land.js';
+import { fillMirror } from './water.js';
 
 const S = `vec3(${SUN.map(n => n.toFixed(4)).join(',')})`;
 /* ---- a painted sheet: bark on the left, leaves on the right ---- */
@@ -24,12 +25,14 @@ function limb(a, b, r0, r1, seg = 6) { const d = b.clone().sub(a), g = uvBox(new
 const P = (x, y, z) => new THREE.Vector3(x, y, z);
 function tree(kind) {
   const R = rng(5 + kind * 13), g = [], cards = [];
-  if (kind === 2) { g.push(limb(P(0, -.6, 0), P(0, 9.6, 0), .3, .04)); for (let i = 0; i < 11; i++) { const y = 1.5 + i * .84, w = 5.6 * (1 - i / 11.6) ** .85 + .7; for (let k = 0; k < 3; k++) { const a = (k / 3 + i * .13) * Math.PI; const q = card(w, w * .62, P(0, y + .3, 0), new THREE.Euler(-.12, a, 0), P(0, y - 1.2, 0)); cards.push(q); } } }
+  if (kind === 2) { g.push(limb(P(0, -.6, 0), P(0, 9.6, 0), .3, .04)); for (let i = 0; i < 11; i++) { const y = 1.5 + i * .84, w = (5.6 * (1 - i / 11.6) ** .85 + .7) * (.84 + R() * .3); for (let k = 0; k < 3; k++) { const a = (k / 3 + i * .13) * Math.PI; const q = card(w * (.86 + R() * .28), w * .62, P((R() - .5) * .25, y + .3 + (R() - .5) * .3, (R() - .5) * .25), new THREE.Euler(-.12 + (R() - .5) * .16, a, (R() - .5) * .14), P(0, y - 1.2, 0)); cards.push(q); } } }
   else if (kind === 3) for (let i = 0; i < 9; i++) { const a = R() * TAU; cards.push(card(1.5 + R() * .7, 1.2 + R() * .5, P(Math.cos(a) * .45, .5 + R() * .35, Math.sin(a) * .45), new THREE.Euler((R() - .5) * .6, R() * TAU, 0), P(0, -.1, 0))); }
   else {
     const tall = kind ? 3 : 4.6, mid = P(0, kind ? 5.7 : 6.8, 0), rx = kind ? 3.1 : 1.85, ry = kind ? 2.7 : 3.1; g.push(limb(P(0, -.6, 0), P(.1, tall, .05), kind ? .34 : .2, kind ? .22 : .14, 7)); g.push(limb(P(.1, tall, .05), P(0, mid.y + ry * .6, 0), kind ? .22 : .14, .03, 5));
     for (let i = 0; i < 5; i++) { const a = i / 5 * TAU + R(); g.push(limb(P(.05, tall - .5 + i * .45, 0), P(Math.cos(a) * rx * .7, mid.y + (R() - .4) * ry * .7, Math.sin(a) * rx * .7), .1, .02, 4)); }
-    for (let i = 0; i < 40; i++) { const u = 1 - 2 * (i + .5) / 40, a = i * 2.399963, q = Math.sqrt(1 - u * u), k = .62 + R() * .34, w = (kind ? 2.7 : 1.9) * (.8 + R() * .45); cards.push(card(w, w, P(Math.cos(a) * q * rx * k, mid.y + u * ry * k, Math.sin(a) * q * rx * k), new THREE.Euler((R() - .5) * 1.3, R() * TAU, (R() - .5) * 1.2), mid.clone().add(P(0, -.6, 0)))); }
+    // the crown is a heap of clumps, not one ball: each clump catches its own light
+    const clumps = kind ? [[0, .42, 0, .6], [.62, .05, .1, .6], [-.5, .12, .42, .58], [-.2, -.12, -.62, .56], [.25, -.3, .55, .46], [-.62, -.32, -.18, .44]] : [[0, .72, 0, .42], [.3, .25, .15, .55], [-.35, .1, .2, .5], [.05, -.1, -.4, .52], [.15, -.55, .25, .46], [-.2, -.72, -.1, .36]];
+    for (const [cx, cy, cz, cr] of clumps) { const m = P(cx * rx * .85, mid.y + cy * ry, cz * rx * .85), n = 8; for (let i = 0; i < n; i++) { const u = 1 - 2 * (i + .5) / n, a = i * 2.399963 + cx * 9, q = Math.sqrt(1 - u * u), k = cr * (.5 + R() * .4), w = (kind ? 2.35 : 1.6) * (.75 + R() * .5) * (.6 + cr * .75); cards.push(card(w, w * (.8 + R() * .3), P(m.x + Math.cos(a) * q * rx * k, m.y + u * ry * k * .85, m.z + Math.sin(a) * q * rx * k), new THREE.Euler((R() - .5) * 1.4, R() * TAU, (R() - .5) * 1.2), m.clone().multiplyScalar(.75).add(P(0, mid.y * .25 - .7, 0)))); } }
   }
   const all = [...g, ...cards], out = mergeGeometries(all), leafy = new Float32Array(out.attributes.position.count); let o = 0; all.forEach((q, i) => { leafy.fill(i >= g.length ? 1 : 0, o, o + q.attributes.position.count); o += q.attributes.position.count; }); out.setAttribute('leafy', new THREE.BufferAttribute(leafy, 1)); return out;
 }
@@ -46,7 +49,7 @@ const leaves = m => patch(m, s => {
     .replace('#include <normal_fragment_begin>', 'vec3 normal = normalize(vNormal), nonPerturbedNormal = normal; float faceDirection = 1.;')
     .replace('#include <opaque_fragment>', `vec3 sv = (viewMatrix * vec4(${S}, 0.)).xyz; float back = pow(max(dot(normalize(vViewPosition), -sv), 0.), 3.); outgoingLight += diffuseColor.rgb * vec3(1., .8, .45) * (back * 1.7 + .13) * vLeaf;\n#include <opaque_fragment>`).replace('uniform vec3 diffuse;', 'uniform vec3 diffuse;\n#ifndef FLAT_SHADED\n#endif');
 });
-const TINTS = [['#f0b41c', '#e8a013', '#f5cd3a', '#d9b431', '#b9b03a'], ['#c9481c', '#a93a1c', '#dd7a24', '#8f2a16', '#e0962a'], ['#2e4a2c', '#38552f', '#27402b', '#41592d'], ['#8c7a2c', '#a5561e', '#6c742f', '#b8892a']].map(l => l.map(c => new THREE.Color(c)));
+const TINTS = [['#f0b41c', '#e8a013', '#f5cd3a', '#d9b431', '#b9b03a'], ['#b05c2c', '#984b29', '#c98234', '#7d3f28', '#cf9a3e'], ['#2e4a2c', '#38552f', '#27402b', '#41592d'], ['#8c7a2c', '#a5561e', '#6c742f', '#b8892a']].map(l => l.map(c => new THREE.Color(c)));
 
 export class Wood {
   constructor(w, scene, r, o = {}) {
@@ -56,7 +59,7 @@ export class Wood {
       for (const t of list) { t.y = w.height(t.x, t.z); t.m = new THREE.Matrix4().compose(P(t.x, t.y, t.z), new THREE.Quaternion().setFromEuler(new THREE.Euler((t.t - .5) * .1, t.t * 40, 0)), P(t.s, t.s * (.9 + (t.t * 7 % 1) * .25), t.s)); t.c = TINTS[k][Math.floor(t.t * 97) % TINTS[k].length]; }
       const far = k === 3 ? null : this.flat(list, geo, mat, k, r, scene); return { list, mesh, max, far };
     });
-    this.stones(w, scene); if (o.grass !== 0) this.grass(w, scene, o.grass || 9000);
+    this.stones(w, scene); fillMirror(w); if (o.grass !== 0) this.grass(w, scene, o.grass || 9000);
   }
   // far trees are flat pictures of the near ones
   flat(list, geo, mat, k, r, scene) {
@@ -64,11 +67,13 @@ export class Wood {
     s.add(new THREE.Mesh(geo, patch(new THREE.MeshBasicMaterial({ map: mat.map, side: THREE.DoubleSide, alphaTest: .4 }), q => { q.vertexShader = 'attribute float leafy; varying float vL; varying vec3 vNn;\n' + q.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvL = leafy; vNn = normal;'); q.fragmentShader = 'varying float vL; varying vec3 vNn;\n' + q.fragmentShader.replace('#include <alphatest_fragment>', 'if (vL > .5 && diffuseColor.a < .4) discard;').replace('#include <opaque_fragment>', 'gl_FragColor = vec4(vec3(dot(diffuseColor.rgb, vec3(.33))) , 1.); gl_FragColor.gb = vec2(vL, vNn.y * .5 + .5);').replace('#include <tonemapping_fragment>', '').replace('#include <colorspace_fragment>', ''); })));
     const old = r.getRenderTarget(), cc = r.getClearColor(new THREE.Color()), ca = r.getClearAlpha(); r.setRenderTarget(T); r.setClearColor(0x808000, 0); r.clear(); r.render(s, cam); r.setRenderTarget(old); r.setClearColor(cc, ca);
     const g = new THREE.InstancedBufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, 0, 1, 0, 0, 1, 1, 0, -1, 1, 0], 3)); g.setIndex([0, 1, 2, 0, 2, 3]); const I = new Float32Array(list.length * 4), J = new Float32Array(list.length * 4); list.forEach((t, i) => { I.set([t.x, t.y, t.z, t.s], i * 4); J.set([t.c.r, t.c.g, t.c.b, this.w.texA[this.w.cell(t.x, t.z) * 4 + 3] / 255], i * 4); }); g.setAttribute('aP', new THREE.InstancedBufferAttribute(I, 4)); g.setAttribute('aC', new THREE.InstancedBufferAttribute(J, 4)); g.instanceCount = list.length;
-    const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ fog: true, uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), tM: { value: T.texture }, uN: this.uN ||= { value: P(0, 0, 0) } }, vertexShader: `attribute vec4 aP, aC; varying vec2 vUv; varying vec4 vC; varying float vSide; uniform vec3 uN; #include <fog_pars_vertex>
+    const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ fog: true, defines: { BARK: k === 0 ? 'vec3(.75, .7, .6)' : 'vec3(.3, .24, .19)' }, uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), tM: { value: T.texture }, uN: this.uN ||= { value: P(0, 0, 0) } }, vertexShader: `attribute vec4 aP, aC; varying vec2 vUv; varying vec4 vC; varying float vSide; uniform vec3 uN; #include <fog_pars_vertex>
 void main(){ vC = aC; float d = distance(aP.xz, uN.xy); vec3 toC = cameraPosition - aP.xyz; vec2 f = normalize(toC.xz + .0001); vec3 rt = vec3(f.y, 0., -f.x); vUv = vec2(position.x * .5 + .5, position.y); vSide = dot(rt, ${S}); vec3 wp = aP.xyz + (rt * position.x * ${hw.toFixed(2)} + vec3(0., position.y * ${top.toFixed(2)}, 0.)) * aP.w; vec4 mvPosition = viewMatrix * vec4(wp, 1.); gl_Position = d < uN.z ? vec4(2., 2., 2., 1.) : projectionMatrix * mvPosition;
 #include <fog_vertex>
 }`.replace(/ #include/g, '\n#include'), fragmentShader: `uniform sampler2D tM; varying vec2 vUv; varying vec4 vC; varying float vSide;\n#include <fog_pars_fragment>
-void main(){ vec4 t = texture2D(tM, vUv); if (t.a < .45) discard; t.rgb /= t.a; float side = (vUv.x * 2. - 1.) * vSide, l = clamp(.5 + side * .6 + (t.b - .5) * .7, .12, 1.2) * vC.a, back = pow(max(dot(normalize(vAir), ${S}), 0.), 3.); vec3 base = t.r * mix(vec3(.55, .5, .42), vC.rgb, t.g); vec3 c = base * (vec3(.42, .47, .55) + vec3(1.75, 1.38, .92) * l + vec3(1.1, .85, .45) * back * vC.a * t.g); c = c / (c * .42 + .72); gl_FragColor = vec4(pow(c, vec3(1. / 2.2)), 1.);
+void main(){ vec4 t = texture2D(tM, vUv); if (t.a < .45) discard; t.rgb /= t.a; float side = (vUv.x * 2. - 1.) * vSide, l = clamp(.5 + side * .6 + (t.b - .5) * .7, .12, 1.2) * vC.a, back = pow(max(dot(normalize(vAir), ${S}), 0.), 3.); vec3 base = t.r * mix(BARK, vC.rgb, t.g), c = base * (mix(vec3(.067, .045, .017), vec3(.17, .236, .35), .3 + t.b * .5) + vec3(1.31, .88, .47) * l + vec3(1., .8, .45) * (back * 1.5 * vC.a + .13) * t.g); gl_FragColor = vec4(c, 1.);
+#include <tonemapping_fragment>
+#include <colorspace_fragment>
 #include <fog_fragment>
 }` })); m.frustumCulled = false; scene.add(m); return m;
   }

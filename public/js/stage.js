@@ -2,7 +2,8 @@
 import * as THREE from 'three';
 import { World } from './world.js';
 import { sky, light, uT } from './look.js';
-import { Land, peaks, water } from './land.js';
+import { Land, peaks } from './land.js';
+import { water } from './water.js';
 import { Wood, props } from './wood.js';
 import { Debris } from './cars.js';
 import { Fx } from './fx.js';

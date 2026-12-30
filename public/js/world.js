@@ -185,6 +185,8 @@ export class World {
   grid(i) { const s = (this.L - 9 - Math.floor(i / 2) * 9 - (i % 2) * 3) % this.L, side = i % 2 ? 2.5 : -2.5; return this.spot(s, side); }
   spot(s, side = 0) { s = ((Math.round(s) % this.L) + this.L) % this.L; const [x, z] = this.P[s], [tx, tz] = this.T[s]; return { x: x - tz * side, z: z + tx * side, a: Math.atan2(tx, tz), s }; }
 
+  // not on a sharp crest, where a tree or a stone seen from far away would seem to float
+  sits(x, z) { const h = this.height(x, z); let a = 0; for (const [i, j] of [[12, 0], [-12, 0], [0, 12], [0, -12]]) a += this.height(x + i, z + j) / 4; return h - a < 1.6; }
   /* ---- trees and rocks ---- */
   plant() {
     const R = rng(20261229), trees = this.trees = [], rocks = this.rocks = [], n = { x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; }, normalize() { return this; } };
@@ -196,7 +198,7 @@ export class World {
       const x = gx + (R() - .5) * G * .8, z = gz + (R() - .5) * G * .8, p = R(), q = R(), e = R(), r = Math.hypot(x, z); if (r > 745) continue;
       const k = this.cell(x, z), m = this.M[k], d = Math.abs(this.D[k]); this.normal(x, z, n);
       const v = Math.floor((((Math.atan2(z, x) / DEG) + 390) % 360) / 60), [dense, mix] = LOOK[v], wood = clamp(dense + .75 * fbm(x / 75, z / 75, 2, 71), .02, .8);
-      if (m > .12) { if (n.y > .55 && p < .34 && d > 13) trees.push({ x, z, k: e < .86 ? 2 : 0, s: .75 + q * .6, t: R() }); continue; }
+      if (m > .12) { if (n.y > .55 && p < .34 && d > 13 && this.sits(x, z)) trees.push({ x, z, k: e < .86 ? 2 : 0, s: .75 + q * .6, t: R() }); continue; }
       if (d < 11 || F(x, z) < 3) continue;
       // more room on the outside of a bend, where people slide wide
       if (d < 21) { const s = this.S[k], c = this.curve[s] * -Math.sign(this.D[k]); if (d < 11 + clamp(c * 520, 0, 8)) continue; }
@@ -207,7 +209,7 @@ export class World {
     const rock = (x, z, s) => { const k = this.cell(x, z); if (Math.abs(this.D[k]) < ROAD_W + 2.2 + s) return; if (rocks.some(o => Math.hypot(o.x - x, o.z - z) < (o.s + s) * .8)) return; rocks.push({ x, z, s, a: R() * TAU, k: R() * 3 | 0, t: R() }); };
     for (let s = 0; s < this.L; s += 9) { const pass = this.gates.slice(1).some(g => Math.abs(g.s - s) < 60); if (R() < (pass ? .75 : .3)) { const side = (R() < .5 ? -1 : 1) * (ROAD_W + 4 + R() * 6), p = this.spot(s, side); rock(p.x, p.z, .6 + R() * R() * 1.7); } }
     for (const st of this.streams) for (let i = 3; i < st.p.length; i += 5) if (R() < .7) rock(st.p[i][0] + (R() - .5) * st.w * 3, st.p[i][1] + (R() - .5) * st.w * 3, .5 + R() * .9);
-    for (let i = 0; i < 620; i++) { const a = R() * TAU, r = 230 + R() * 450, x = Math.cos(a) * r, z = Math.sin(a) * r, v = Math.floor((a / DEG + 30) % 360 / 60); if (v === 3 || R() < .45) rock(x, z, .6 + R() * R() * (v === 3 ? 3 : 1.8)); }
+    for (let i = 0; i < 620; i++) { const a = R() * TAU, r = 230 + R() * 450, x = Math.cos(a) * r, z = Math.sin(a) * r, v = Math.floor((a / DEG + 30) % 360 / 60); this.normal(x, z, n); if ((v === 3 || R() < .45) && n.y > .72 && this.sits(x, z)) rock(x, z, .6 + R() * R() * (v === 3 ? 3 : 1.8)); }
     // no tree grows out of a rock
     this.trees = trees.filter(t => !rocks.some(o => Math.abs(o.x - t.x) < 4 && Math.hypot(o.x - t.x, o.z - t.z) < o.s + 1));
     // what a car can hit, sorted into 16 m squares

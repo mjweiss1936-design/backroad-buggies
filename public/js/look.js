@@ -1,6 +1,6 @@
 // Light and air: the sky, the low sun, and a haze that glows toward the sun.
 import * as THREE from 'three';
-import { noise, clamp } from './util.js';
+import { noise, clamp, rng } from './util.js';
 import { SUN } from './world.js';
 
 const v3 = a => `vec3(${a.map(n => n.toFixed(4)).join(',')})`, S = v3(SUN);
@@ -36,6 +36,20 @@ export function detail() {
   grain = new THREE.DataTexture(d, n, n, THREE.RGBAFormat); grain.wrapS = grain.wrapT = THREE.RepeatWrapping; grain.magFilter = THREE.LinearFilter; grain.minFilter = THREE.LinearMipmapLinearFilter; grain.generateMipmaps = true; grain.anisotropy = 4; grain.needsUpdate = true; return grain;
 }
 
+// the sky for mirrors: no sun disc, one layer of cloud. Needs tN.
+export const SKYCOL = `
+vec3 skyCol(vec3 d) { float y = max(d.y, 0.), g = max(dot(d, ${S}), 0.); vec3 c = mix(vec3(.66, .77, .88), vec3(.20, .42, .73), pow(y, .55)); c = mix(c, mix(${v3(HAZE)}, ${v3(GLOW)}, pow(g, 5.) * .85), exp(-y * 7.5)) + vec3(1., .78, .45) * pow(g, 10.) * .22;
+  float a = textureLod(tN, d.xz / (d.y + .13) * .045, 1.).r; return mix(c, vec3(.92, .90, .86), smoothstep(.55, .8, a) * .6 * smoothstep(.015, .16, d.y)); }`;
+
+// Gravel that tiles. Red, green: which way the surface leans. Blue: light and dark. Alpha: how much of a stone it is.
+let gravel;
+export function grit() {
+  if (gravel) return gravel; const n = 512, h = new Float32Array(n * n), al = new Float32Array(n * n), st = new Float32Array(n * n), d = new Uint8Array(n * n * 4), R = rng(41);
+  for (const [cells, big, chance, up] of [[13, .5, .16, 1], [34, .5, .5, .5], [74, .55, .8, .3]]) { const P = Array.from({ length: cells * cells }, () => [R(), R(), R() < chance ? .45 + R() * .55 : 0, R(), R() * 3.14, .6 + R() * .4]); for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const u = x / n * cells, v = y / n * cells, iu = u | 0, iv = v | 0, o = y * n + x; for (let j = -1; j < 2; j++) for (let i = -1; i < 2; i++) { const q = P[((iv + j + cells) % cells) * cells + (iu + i + cells) % cells]; if (!q[2]) continue; const dx = iu + i + .2 + q[0] * .6 - u, dy = iv + j + .2 + q[1] * .6 - v, c = Math.cos(q[4]), s = Math.sin(q[4]), ex = Math.abs(dx * c + dy * s), ey = Math.abs(dy * c - dx * s) / q[5], e = (Math.hypot(ex, ey) * .55 + Math.max(ex, ey, (ex + ey) * .74) * .52) / (big * q[2]); if (e < 1) { const t = Math.sqrt(1 - e * e) * up * q[2]; if (t > h[o]) { h[o] = t; al[o] = q[3]; st[o] = Math.min(1, (1 - e) * 4); } } } } }
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const o = y * n + x, w = (a, b) => { const k = ((b + n) % n) * n + (a + n) % n; return h[k]; }, k = o * 4, f = R() - .5, lean = (w(x - 1, y) - w(x + 1, y)) * 150, lean2 = (w(x, y - 1) - w(x, y + 1)) * 150, pit = Math.min(1, h[o] * 3); d[k] = clamp(128 + lean + f * 26, 0, 255); d[k + 1] = clamp(128 + lean2 + (R() - .5) * 26, 0, 255); d[k + 2] = clamp(st[o] ? 78 + al[o] * 95 + pit * 20 : 112 + f * 50, 0, 255); d[k + 3] = st[o] * 255; }
+  gravel = new THREE.DataTexture(d, n, n, THREE.RGBAFormat); Object.assign(gravel, { wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, magFilter: THREE.LinearFilter, minFilter: THREE.LinearMipmapLinearFilter, generateMipmaps: true, anisotropy: 8, needsUpdate: true }); return gravel;
+}
+
 const SKY = `
 uniform sampler2D tN; uniform float uT, uLin; varying vec3 vD;
 void main() {
@@ -52,8 +66,8 @@ void main() {
   gl_FragColor = vec4(mix(c, pow(c, vec3(2.2)) * (1. + 9. * smoothstep(.993, .9995, g)), uLin), 1.);
 }`;
 export function sky(scene, r) {
-  const u = { tN: { value: detail() }, uT, uLin: { value: 0 } }, m = new THREE.ShaderMaterial({ uniforms: u, side: THREE.BackSide, depthWrite: false, depthTest: false, fog: false, vertexShader: 'varying vec3 vD; void main(){ vD = position; vec4 p = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.); gl_Position = p; }', fragmentShader: SKY });
-  const dome = new THREE.Mesh(new THREE.SphereGeometry(500, 32, 20), m); dome.renderOrder = -10; dome.frustumCulled = false;
+  const u = { tN: { value: detail() }, uT, uLin: { value: 0 } }, m = new THREE.ShaderMaterial({ uniforms: u, side: THREE.BackSide, depthWrite: false, fog: false, vertexShader: 'varying vec3 vD; void main(){ vD = position; vec4 p = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.); gl_Position = p.xyww; }', fragmentShader: SKY });
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(500, 32, 20), m); dome.renderOrder = 9; /* last, so it only paints what is still empty */ dome.frustumCulled = false;
   // the same sky, as light on paint and glass
   const box = new THREE.Scene(); u.uLin.value = 1; box.add(dome); const ground = new THREE.Mesh(new THREE.CircleGeometry(400, 24).rotateX(-Math.PI / 2).translate(0, -30, 0), new THREE.MeshBasicMaterial({ color: '#4a3a20', fog: false })); box.add(ground);
   const g = new THREE.PMREMGenerator(r); scene.environment = g.fromScene(box, 0, 1, 1200).texture; g.dispose(); scene.environmentIntensity = .75; u.uLin.value = 0; scene.add(dome);

@@ -12,6 +12,8 @@ Decided by the user on 2026-12-29:
 - Each player picks their own driving help, and everybody can see it.
 - TV is optional. Camera behind the car only. Autumn mountains.
 - A single player test mode for graphics and feel.
+- Water, road and rock should look real, but never at the cost of speed or smoothness.
+- Other people's cars must move smoothly. Showing them slightly late is fine. Cars can crash into each other.
 
 My own calls, open to change:
 
@@ -22,5 +24,7 @@ My own calls, open to change:
 - Parts hang loose and flap before they blow off. The engine goes from steam to black smoke to fire.
 - A lost wheel means a new car, but until it comes the car can limp along on what is left.
 - The driver never gets hurt or thrown out.
+- Cars far from you are shown about a tenth of a second late; close ones are predicted, so crashes feel right.
+- Water and puddles reflect a small map of the land instead of drawing the world twice.
 
 Not done yet: tested on a real iPhone, played by the family, music.
