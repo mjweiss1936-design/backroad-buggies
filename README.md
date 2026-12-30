@@ -14,7 +14,7 @@ A 3D dirt road race for 1 to 8 phones. Buggies and trucks with springy suspensio
 | `water.js` | streams and ponds, wheel rings, and the cheap mirror that water and puddles share |
 | `specs.js` | the four cars, paints, helper levels and panels |
 | `car.js` | driving physics, crashes and driving help |
-| `shapes.js`, `cars.js` | what cars look like, dents, and parts flying off |
+| `shapes.js`, `cars.js` | what cars look like (built from panels, tubes and bolts, with shading baked in and a simpler version for far away), dents, and parts flying off |
 | `net.js` | connection, shared clock, and other people's cars |
 | `run.js` | one race: laps, wrecks, camera |
 | `main.js`, `tv.js`, `ui.js`, `test-drive.js`, `sound.js` | the pages |
@@ -27,6 +27,7 @@ Each phone computes only its own car and sends 38 bytes, 20 times a second. `ser
 
 - `/?as=2` is a second pretend phone.
 - `/test/party.html` runs two phones and a TV in one race: `pump(); bots(); watch(); report()`, and `lag(80,35)` for slow internet. `ram('rear')`, `'head'`, `'side'` or `'swipe'` crashes the two cars and says what each phone felt.
+- `/test/cars.html`: `await import('/test/carspeed.js'); await carSpeed()` times drawing four cars up close and far away, denting them and building them.
 - `/test/smooth.html`: `test(net, options)` measures how smoothly another car moves on a bad connection.
 - `/test/drive.html`: `lap(car, help)` drives a lap without drawing and says how bumpy it was; `rough(roll, dip, fine)` tries other bumps. `/test/view.html`, `/test/cars.html` and `/test/map.html` are for looking. In `view.html`, `await import('/test/speed.js'); await speed()` gives the graphics card's time for five views: run it before and after any change to the graphics.
 - `game.step(seconds)` runs the phone page by hand.

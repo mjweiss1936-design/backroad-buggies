@@ -54,7 +54,7 @@ export class Rival {
       const gap = ((s.t - old.t) | 0) / 1000, a = (s.v.length() - old.v.length()) / Math.max(.02, gap); this.pull += ((Math.abs(a) < 14 ? a : 0) - this.pull) * .4;
       const k = this.kick; if (k && (((s.t - k.t) | 0) > k.wait || dv.copy(s.v).sub(old.v).dot(k.v) > k.v.lengthSq() * .4)) this.kick = null;
     }
-    this.s = s; this.seen = now; this.dist = s.dist; this.lag = this.age(now) + this.late; this.rebase(first ? now : this.when, first);
+    this.s = s; this.seen = now; this.dist = s.dist; this.lag = this.age(now) + this.late; this.rebase(first ? now : this.when ?? now, first);
   }
   // keep showing the car where it was, and let the difference melt
   rebase(now, hard) {

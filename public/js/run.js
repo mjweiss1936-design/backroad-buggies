@@ -40,7 +40,7 @@ export class Run {
     const now = this.now(), t = this.t = now - this.race.start; const n = Math.ceil(-t / 1000); if (t < 0 && n <= 3 && n < this.beeps) { this.beeps = n; this.sound.beep(false); this.say(String(n), 'count'); } else if (t >= 0 && this.beeps) { if (t < 1500) { this.sound.beep(true); this.say('GO!', 'count go'); } this.beeps = 0; }
     const jumped = this.beat.tick(now, dt), even = this.beat.t; for (const r of this.rivals.values()) { if (jumped) r.rebase(even); r.update(even, dt, this.car ? r.p.distanceTo(this.car.p) : 99); }
     if (this.car) this.mine(dt, t, input);
-    let near = null, nd = 1e9; const cam = this.stage.cam.position; for (const r of this.rivals.values()) { if (!r.s) continue; const d = r.p.distanceTo(cam); if (d < nd) { nd = d; near = r; } if (d < 160) { this.stage.fx.trail(r.view, r.v, Math.abs(r.s.steer) * .5, r.s.gas, dt); if (d < 90) this.stage.fx.engine(this.hood(r.view), r.v, r.shell.dmg, dt); r.view.flap(dt, r.speed); } } this.sound.near(near, nd);
+    let near = null, nd = 1e9; const cam = this.stage.cam.position; for (const r of this.rivals.values()) { if (!r.s) continue; const d = r.p.distanceTo(cam); r.view.away(d * this.stage.cam.fov / 62); if (d < nd) { nd = d; near = r; } if (d < 160) { this.stage.fx.trail(r.view, r.v, Math.abs(r.s.steer) * .5, r.s.gas, dt); if (d < 90) this.stage.fx.engine(this.hood(r.view), r.v, r.shell.dmg, dt); r.view.flap(dt, r.speed); } } this.sound.near(near, nd);
   }
   hood(v) { return C.set((Math.random() - .5) * .5, .5, v.spec.box[3] * .6).applyQuaternion(v.q).add(v.p); }
 
@@ -50,7 +50,7 @@ export class Run {
     I.steer += clamp(want.steer - I.steer, -7 * dt, 7 * dt); I.gas += clamp(want.gas - I.gas, -9 * dt, 6 * dt); I.brake += clamp(want.brake - I.brake, -9 * dt, 7 * dt);
     const s = ((Math.round(this.dist) % L) + L) % L; let act; if (this.done) { act = assist(c, { ...I }, 2, s); act.gas = Math.min(act.gas, .3); if (c.speed > 13) act.gas = 0; } else act = started ? assist(c, I, c.help, s) : { ...I }; act.off = !started;
     const air = c.air, vy = c.v.y, wet = c.wet; this.acc = Math.min(this.acc + dt, .1); while (this.acc >= STEP) { this.acc -= STEP; if (!started) { c.v.x *= .9; c.v.z *= .9; } c.step(STEP, act); } if (!started) c.gas = input.gas;
-    if (c.broken) { c.broken = false; c.set(c.spec); this.back(); }
+    if (c.broken) { c.broken = false; const help = c.help; c.set(c.spec); c.help = help; this.newCar(); }
     if (air > .3 && c.on) this.sound.land(-vy + 2); if (wet < .1 && c.wet > .15 && c.speed > 6) this.sound.splash(c.speed);
     // other cars
     if (started && !this.safe && !this.done) for (const r of this.rivals.values()) { if (r.safe || r.away) continue; const j = c.clash({ p: r.p, v: r.v, q: r.q, spec: r.spec }); if (j) { if (this.time - (this.clashes[r.slot] || -9) > .45 && j.hard > .4) this.send(['x', ['bump', r.slot, j.j, j.r]]); this.clashes[r.slot] = this.time; if (j.hard > .4) r.knock(A.fromArray(j.j), this.beat.t); if (j.hard > 1 || (Math.random() < .35 && B.copy(c.v).sub(r.v).lengthSq() > 9)) for (let i = 0; i < Math.min(6, 1 + j.hard); i++) this.stage.fx.spark(B.fromArray(j.r).add(r.p), c.v); } }

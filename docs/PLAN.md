@@ -13,6 +13,7 @@ Decided by the user on 2026-12-29:
 - The road should be a little bumpy (asked for after the first drive). `ROUGH` in `world.js` sets how much.
 - TV is optional. Camera behind the car only. Autumn mountains.
 - A single player test mode for graphics and feel.
+- Cars look rugged and used, in every colour, pink too: dust, chipped paint, bolts, bars, winches, race numbers. Never showroom clean.
 - Water, road and rock should look real, but never at the cost of speed or smoothness.
 - Other people's cars must move smoothly. Showing them slightly late is fine. Cars can crash into each other.
 

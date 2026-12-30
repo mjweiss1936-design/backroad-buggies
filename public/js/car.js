@@ -45,7 +45,7 @@ export class Car {
     this.world = world; this.p = V(); this.v = V(); this.w = V(); this.q = new THREE.Quaternion(); this.set(spec);
   }
   set(spec) {
-    this.spec = spec; this.shell = new Shell(spec); this.steer = 0; this.rpm = 0; this.gas = 0; this.hits = []; this.acc = null; this.pull = 0; this.help = 0; this.over = 0; this.slide = 0; this.wet = 0; this.air = 0; this.level = 0;
+    this.spec = spec; this.shell = new Shell(spec); this.steer = 0; this.rpm = 0; this.gas = 0; this.hits = []; this.acc = null; this.pull = 0; this.help = 0; this.over = 0; this.slide = 0; this.wet = 0; this.air = 0; this.on = 0; this.level = 0;
     const [w, lo, hi, l] = spec.box, m = spec.m, h = hi - lo;
     this.I = [m * (h * h + 4 * l * l) / 12 * 1.15, m * (4 * w * w + 4 * l * l) / 12 * 1.1, m * (h * h + 4 * w * w) / 12 * 1.5];
     this.k = m / 4 * (Math.PI * 2 * spec.freq) ** 2; this.c = 2 * spec.damp * Math.sqrt(this.k * m / 4);

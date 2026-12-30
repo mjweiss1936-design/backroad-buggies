@@ -6,20 +6,49 @@ import { detail } from './look.js';
 import { G, WHEELS } from './car.js';
 
 const V = () => new THREE.Vector3(), a = V(), b = V(), c = V(), m = new THREE.Matrix4(), q = new THREE.Quaternion(), Y = new THREE.Vector3(0, 1, 0), NONE = new THREE.Matrix4().makeScale(0, 0, 0);
-let shared; const once = () => shared ||= { wheel: wheel(), rod: rod(), coil: coil() };
+let shared; const once = () => shared ||= { wheel: wheel(), wheelFar: wheel(true), rod: rod(), coil: coil() };
 
+// Paint that has been outdoors: faded, scratched, chipped to the metal low down, and never without dust.
+const WORN = `
+diffuseColor.rgb = mix(diffuseColor.rgb, uPaint, vM.z);
+vec3 op = vO, on = abs(vN); vec2 qa = on.x > max(on.y, on.z) ? op.zy : on.y > on.z ? op.xz : op.xy;
+vec4 n0 = texture2D(tN, qa * .37 + op.x * .11), n1 = texture2D(tN, qa * 1.9 + .3), n2 = texture2D(tN, qa * vec2(.55, 1.5) + n0.rg * .12);
+float low = mix(smoothstep(.42, -.22, op.y), .3, vI), rub = step(.94, vM.x), lit = step(.05, vM.w), tough = (1. - rub) * (1. - lit), glass = step(vM.x, .07);
+// bare metal where stones hit, primer around it, and long thin scratches
+float front = smoothstep(.4, 2.2, op.z), hurt = n1.g * .62 + n0.g * .38 + low * .10 + front * .05 + (1. - vA) * .03;
+float primer = smoothstep(.742, .752, hurt) * vM.z, bare = smoothstep(.76, .77, hurt) * max(vM.z, .55 * step(vM.y, .3) * step(.6, vM.x)) * tough;
+vec4 n3 = texture2D(tN, qa * vec2(.21, 2.6) + n0.rr * .05 + .6); float line = (1. - smoothstep(.0, .035, abs(n3.a - .5))) * smoothstep(.56, .72, n0.g * .6 + n2.r * .4) * tough * (1. - glass);
+diffuseColor.rgb *= mix(vec3(1.), vec3(.80 + .34 * n0.r), vM.z); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(.35, .5, .15))) * 1.1 + .03, vM.z * (.06 + .16 * n0.g));
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.30, .27, .24), primer * .8); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.16, .15, .145), bare * .85); diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 1.15 + .035, line);
+// steel that is not painted has some rust in the corners
+float rust = smoothstep(.52, .70, n1.r * .5 + n0.g * .35 + (1. - vA) * .35) * step(.6, vM.y) * .75; diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.21, .085, .035) * (.6 + n1.g), rust);
+// dust lies on top and in corners, and sprays up from the wheels
+float dust = clamp(smoothstep(.35, 1., on.y) * .36 + low * .7 + (1. - vA) * .2 + rub * .34, 0., 1.) * mix(.5, 1., smoothstep(.25, .75, n0.r * .5 + n1.r * .3 + n1.g * .2)) * (1. - lit * .75) * (1. - glass * .72);
+float high = clamp(.75 - op.y * .75, .12, 1.); gMud = smoothstep(.62, .78, n0.r * .5 + n0.g * .3 + uMud * high * .62) * min(1., uMud * 2.5) * (1. - vM.w);
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.36, .255, .155) * (.8 + n1.g * .4), dust * .6); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.23, .145, .075) * (.7 + n0.g * .6), gMud * .93);
+diffuseColor.rgb *= mix(.42, 1., vA); gFilm = max(gMud, dust); gBare = max(bare, line * .4);
+float gRough = mix(vM.x, .52, bare); gRough = clamp(gRough + (n0.g - .5) * .22 * tough * (1. - glass) + rust * .4, .04, 1.);
+`;
 export function material(paint, o = {}) {
-  // the driver's own car gets a layer of clear lacquer; the others do without
-  const { hero, ...rest } = o, mat = new (hero ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial)({ vertexColors: true, side: THREE.DoubleSide, envMapIntensity: 1.5, ...(hero ? { clearcoat: 1, clearcoatRoughness: .06 } : {}), ...rest }), u = mat.userData.u = { uPaint: { value: new THREE.Color(paint) }, uMud: { value: 0 }, tN: { value: detail() } };
+  // the driver's own car gets a layer of worn lacquer; the others do without
+  const { hero, ...rest } = o, mat = new (hero ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial)({ vertexColors: true, side: THREE.DoubleSide, envMapIntensity: 1.15, ...(hero ? { clearcoat: .55, clearcoatRoughness: .2 } : {}), ...rest }), u = mat.userData.u = { uPaint: { value: new THREE.Color(paint) }, uMud: { value: .14 }, tN: { value: detail() } };
   mat.onBeforeCompile = s => {
-    Object.assign(s.uniforms, u); s.vertexShader = 'attribute vec4 mat; varying vec4 vM; varying vec3 vO;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvM = mat; vO = position;');
-    s.fragmentShader = 'uniform vec3 uPaint; uniform float uMud; uniform sampler2D tN; varying vec4 vM; varying vec3 vO; float gMud;\n' + s.fragmentShader
-      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb = mix(diffuseColor.rgb, uPaint, vM.z); vec4 mn = texture2D(tN, vO.zy * .37 + vO.x * .21); float high = clamp(.75 - vO.y * .75, .12, 1.); gMud = smoothstep(.62, .78, mn.r * .5 + mn.g * .3 + uMud * high * .62) * min(1., uMud * 2.5); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.23, .145, .075) * (.7 + mn.g * .6), gMud * .93 * (1. - vM.w)); diffuseColor.rgb *= mix(.55, 1., smoothstep(-.35, .25, vO.y));')
-      .replace('#include <clearcoat_normal_fragment_begin>', '#include <clearcoat_normal_fragment_begin>').replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n#ifdef USE_CLEARCOAT\nmaterial.clearcoat *= vM.z * (1. - gMud);\n#endif').replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(vM.x, .95, gMud);').replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vM.y * (1. - gMud);').replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += diffuseColor.rgb * vM.w * 1.6;');
+    Object.assign(s.uniforms, u); s.vertexShader = 'attribute vec4 mat; attribute float ao; varying vec4 vM; varying vec3 vO, vN; varying float vA, vI;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvM = mat; vO = position; vN = normal; vA = ao; vI = 0.;\n#ifdef USE_INSTANCING\nvI = 1.;\n#endif');
+    s.fragmentShader = 'uniform vec3 uPaint; uniform float uMud; uniform sampler2D tN; varying vec4 vM; varying vec3 vO, vN; varying float vA, vI; float gMud, gFilm, gBare;\n' + s.fragmentShader
+      .replace('#include <color_fragment>', '#include <color_fragment>\n' + WORN)
+      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n#ifdef USE_CLEARCOAT\nmaterial.clearcoat *= max(vM.z, glass) * (1. - gFilm) * (1. - gBare) * vA;\n#endif').replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(gRough, .95, gFilm);').replace('#include <metalnessmap_fragment>', 'float metalnessFactor = mix(vM.y, .75, bare) * (1. - gFilm) * (1. - rust);').replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += diffuseColor.rgb * vM.w * 1.6;')
+      .replace('#include <aomap_fragment>', 'reflectedLight.indirectDiffuse *= mix(.45, 1., vA); reflectedLight.indirectSpecular *= vA * vA;');
   }; return mat;
 }
 
 // a new shape out of some of the triangles of another
+// new normals, but only where points moved. hot: 1 for each point that moved.
+function bend(g, hot) {
+  const P = g.attributes.position.array, N = g.attributes.normal.array, I = g.index.array, near = new Uint8Array(hot.length); for (let t = 0; t < I.length; t += 3) if (hot[I[t]] | hot[I[t + 1]] | hot[I[t + 2]]) near[I[t]] = near[I[t + 1]] = near[I[t + 2]] = 1;
+  for (let i = 0; i < near.length; i++) if (near[i]) N[i * 3] = N[i * 3 + 1] = N[i * 3 + 2] = 0;
+  for (let t = 0; t < I.length; t += 3) { const i = I[t], j = I[t + 1], k = I[t + 2]; if (!(near[i] | near[j] | near[k])) continue; const x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2], ax = P[j * 3] - x, ay = P[j * 3 + 1] - y, az = P[j * 3 + 2] - z, bx = P[k * 3] - x, by = P[k * 3 + 1] - y, bz = P[k * 3 + 2] - z, nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx; for (const q of [i, j, k]) if (near[q]) { N[q * 3] += nx; N[q * 3 + 1] += ny; N[q * 3 + 2] += nz; } }
+  for (let i = 0; i < near.length; i++) if (near[i]) { const l = Math.hypot(N[i * 3], N[i * 3 + 1], N[i * 3 + 2]) || 1; N[i * 3] /= l; N[i * 3 + 1] /= l; N[i * 3 + 2] /= l; } g.attributes.normal.needsUpdate = true;
+}
 function cut(g, idx) { const map = new Map(), I = new Uint16Array(idx.length), o = new THREE.BufferGeometry(); idx.forEach((v, i) => { let n = map.get(v); if (n === undefined) map.set(v, n = map.size); I[i] = n; }); for (const [name, A] of Object.entries(g.attributes)) { const s = A.itemSize, B = new Float32Array(map.size * s); for (const [v, n] of map) for (let j = 0; j < s; j++) B[n * s + j] = A.array[v * s + j]; o.setAttribute(name, new THREE.BufferAttribute(B, s)); } o.setIndex(new THREE.BufferAttribute(I, 1)); o.computeBoundingSphere(); return o; }
 
 export class CarView {
@@ -57,10 +86,10 @@ export class CarView {
   dent(hit) {
     if (hit.v < 1.6 || this.ghost) return; this.open(); const p = a.fromArray(hit.p).clone(), d = b.fromArray(hit.d).clone(), deep = clamp(hit.v * .036, .04, .85), R = .45 + hit.v * .075, v = V(), box = this.spec.box;
     for (const [k, M] of Object.entries(this.bits)) {
-      const g = M.geometry, P = g.attributes.position, solid = k === 'frame' ? .5 : 1; if (k === 'driver') continue; if (g.boundingSphere.center.distanceTo(p) > g.boundingSphere.radius + R) continue; let any = false;
-      for (let i = 0; i < P.count; i++) { v.fromBufferAttribute(P, i); const e = v.distanceTo(p) / R; if (e >= 1) continue; any = true; const f = (1 - e * e) ** 1.4 * deep * solid, n1 = noise(v.x * 5.5 + 3, v.z * 5.5 + v.y * 4, 7), n2 = noise(v.x * 6 - v.y * 5, v.z * 6 + 9, 8), n3 = noise(v.z * 7 + v.y * 6, v.x * 5, 9), fold = (Math.abs(n1) * 2 - .5) * f * .75;
+      const g = M.geometry, P = g.attributes.position, solid = k === 'frame' ? .5 : 1; if (k === 'driver') continue; if (g.boundingSphere.center.distanceTo(p) > g.boundingSphere.radius + R) continue; let any = false; const A = P.array, hot = new Uint8Array(P.count), R2 = R * R;
+      for (let i = 0; i < P.count; i++) { const j = i * 3, x = A[j] - p.x, y = A[j + 1] - p.y, z = A[j + 2] - p.z; if (x * x + y * y + z * z >= R2) continue; v.fromArray(A, j); const e = v.distanceTo(p) / R; any = true; hot[i] = 1; const f = (1 - e * e) ** 1.4 * deep * solid, n1 = noise(v.x * 5.5 + 3, v.z * 5.5 + v.y * 4, 7), n2 = noise(v.x * 6 - v.y * 5, v.z * 6 + 9, 8), n3 = noise(v.z * 7 + v.y * 6, v.x * 5, 9), fold = (Math.abs(n1) * 2 - .5) * f * .75;
         v.addScaledVector(d, f * (.75 + n2 * .5) + fold * .4); v.x += n2 * f * .4; v.y += n1 * f * .45; v.z += n3 * f * .4; v.x = clamp(v.x, -box[0] * 1.5, box[0] * 1.5); P.setXYZ(i, v.x, v.y, v.z); }
-      if (any) { P.needsUpdate = true; g.computeVertexNormals(); g.computeBoundingSphere(); }
+      if (any) { P.needsUpdate = true; bend(g, hot); g.computeBoundingSphere(); }
     }
   }
   fling(geo, mtx, vel, power, dir, r, roll = false, own = true) {
@@ -91,7 +120,9 @@ export class CarView {
       M.quaternion.setFromEuler(E); M.position.copy(a).sub(b.copy(a).applyQuaternion(M.quaternion)); }
   }
   fresh() { this.loose.clear(); this.snapped = false; for (const M of Object.values(this.bits || {})) { this.g.remove(M); M.geometry.dispose(); } this.bits = null; this.lost.clear(); this.whole.visible = true; this.setMud(0); }
-  setMud(v) { this.mud = v; this.mat.userData.u.uMud.value = v; }
+  setMud(v) { this.mud = v; this.mat.userData.u.uMud.value = .14 + v * .86; } // never quite clean
+  // d: how far away it looks, in metres
+  away(d) { const far = d > (this.far ? 30 : 34); if (far === !!this.far) return; this.far = far; this.whole.geometry = far ? this.P.far : this.P.whole; this.w.geometry = far ? once().wheelFar : once().wheel; }
   show(v) { this.g.visible = v; }
   free() { this.fresh(); this.scene.remove(this.g); for (const i of [this.w, this.r, this.c]) i.dispose(); this.mat.dispose(); }
 }
