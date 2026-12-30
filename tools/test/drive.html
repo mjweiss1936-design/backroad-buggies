@@ -6,14 +6,16 @@ let W=window.W=new World();
 window.rough=(roll,dip,fine)=>{Object.assign(ROUGH,{roll,dip,fine});W=window.W=new World()};
 // bounce: up and down shaking, m/s2. rock: how fast the car tips, degrees/s. bottom: % of time a spring is squashed flat.
 // a pretend driver: follows the road, helped (2) or by its own (0)
-window.lap=(ci,help,secs=400,wob=0)=>{const c=new Car(W,CARS[ci]);c.put(W.grid(0));c.help=help;c.shellHarm=[1,.7,.4][help];let s=W.L-9,last=s,dist=0,air=0,maxv=0,off=0,wrecks=0,hits=[],over=0,t=0,stuck=0,resets=0,where=[],ay=0,an=0,pr=0,bot=0;
+// thru: goes straight through the building site instead of around it
+const way=(s,thru)=>thru&&s>3640&&s<3830?(s<3700||s>3772?0:s<3712?(s-3700)*-.21:s<3727?-2.5:s<3744?-2.5+(s-3727)*.3:s<3752?2.6:2.6*(3772-s)/20):W.lane[s];
+window.lap=(ci,help,secs=400,wob=0,thru=0)=>{W.cones.forEach(o=>o.down=0);const c=new Car(W,CARS[ci]);c.put(W.grid(0));c.help=help;c.shellHarm=[1,.7,.4][help];let s=W.L-9,last=s,dist=0,air=0,maxv=0,off=0,wrecks=0,hits=[],over=0,t=0,stuck=0,resets=0,where=[],ay=0,an=0,pr=0,bot=0;
  for(;t<secs&&dist<W.L+9;t+=STEP){const f=c.forward(new THREE.Vector3()),v=c.speed;let i={steer:0,gas:1,brake:0};
-  if(help<2){const q=W.spot(s+6+v*.55),e0=Math.atan2(q.x-c.p.x,q.z-c.p.z)-Math.atan2(f.x,f.z),e=Math.atan2(Math.sin(e0),Math.cos(e0));i.steer=Math.max(-1,Math.min(1,-e*(2.2+v*.08)));let w=99;for(let d=3;d<80;d+=4){const k=Math.abs(W.curve[Math.round(s+d)%W.L]);if(k>.004)w=Math.min(w,Math.sqrt(8.2/k+13*d));}if(v>w){i.gas=0;i.brake=Math.min(1,(v-w)*.5)}}
+  if(help<2){const q=W.spot(s+6+v*.55,way(Math.round(s+6+v*.55)%W.L,thru)),e0=Math.atan2(q.x-c.p.x,q.z-c.p.z)-Math.atan2(f.x,f.z),e=Math.atan2(Math.sin(e0),Math.cos(e0));i.steer=Math.max(-1,Math.min(1,-e*(2.2+v*.08)));let w=99;for(let d=3;d<80;d+=4){const k=Math.abs(W.bend[Math.round(s+d)%W.L]);if(k>.004)w=Math.min(w,Math.sqrt(8.2/k+13*d));}if(v>w){i.gas=0;i.brake=Math.min(1,(v-w)*.5)}}
   else i.steer=wob*Math.sin(t*1.7);
   const vy0=c.v.y;c.step(STEP,assist(c,i,help,s));if(c.on>2&&v>8){ay+=((c.v.y-vy0)/STEP)**2;pr+=c.w.x**2+c.w.z**2;an++;bot+=c.wheels.some(o=>o.len<c.spec.travel*.12)?1:0}const[ns,d]=W.nearest(c.p.x,c.p.z,0,W.L*2,s%W.L);let g=ns%W.L-last%W.L;if(g<-W.L/2)g+=W.L;if(g>W.L/2)g-=W.L;dist+=g;last=ns%W.L;s=ns%W.L;
   if(c.broken)return{broken:t,s};if(!c.on)air+=STEP;if(d>7)off+=STEP;maxv=Math.max(maxv,v);if(c.over>1.5){over++;c.put(W.spot(s))}
   stuck=v<1.5&&t>3?stuck+STEP:0;if(stuck>3){resets++;where.push(s);stuck=0;c.put(W.spot(s))}
   for(const h of c.hits.splice(0)){if(h.v>2)hits.push([Math.round(s),h.v]);if(h.wreck){wrecks++;where.push(['wreck',s]);c.fresh();c.put(W.spot(s))}}}
- return{car:CARS[ci].name,help,t:+t.toFixed(1),dist:Math.round(dist),kmh:Math.round(maxv*3.6),air:+air.toFixed(1),bounce:+Math.sqrt(ay/an).toFixed(2),rock:+(Math.sqrt(pr/an)*57.3).toFixed(1),bottom:+(100*bot/an).toFixed(1),off:+off.toFixed(1),over,wrecks,resets,where,hits:hits.slice(0,12)}};
+ return{cones:c.bowled,car:CARS[ci].name,help,t:+t.toFixed(1),dist:Math.round(dist),kmh:Math.round(maxv*3.6),air:+air.toFixed(1),bounce:+Math.sqrt(ay/an).toFixed(2),rock:+(Math.sqrt(pr/an)*57.3).toFixed(1),bottom:+(100*bot/an).toFixed(1),off:+off.toFixed(1),over,wrecks,resets,where,hits:hits.slice(0,12)}};
 document.getElementById('o').textContent='ready';
 </script>

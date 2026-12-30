@@ -2,7 +2,7 @@
 import { Stage, Director } from './stage.js';
 import { Sound } from './sound.js';
 import { Link, letters, savedId } from './net.js';
-import { Run, LAPS } from './run.js';
+import { Run } from './run.js';
 import { CARS, PAINTS, HELP } from './specs.js';
 import { drawQR } from './qr.js';
 import { clamp, clock } from './util.js';
@@ -30,7 +30,7 @@ class TV {
   live() { this.st = { lap: el('lap'), time: el('time'), list: el('stand'), now: el('nowon') }; this.msg = el('msg'); this.ui.replaceChildren(put(el('tvl'), put(el('tvh'), this.st.lap, this.st.time), this.st.list), this.map.c, this.st.now, this.msg); this.map.c.classList.add('corner'); this.hudT = 0; }
   say(t, c, s) { if (!this.msg) return; this.msg.className = 'msg ' + c; this.msg.textContent = t; clearTimeout(this.mt); this.mt = setTimeout(() => { if (this.msg) this.msg.textContent = ''; }, s * 1000); }
   tick(dt) {
-    const R = this.run; let who = null; if (R) { R.frame(dt); this.dir.t -= 0; who = this.dir.update(dt, R.actors().filter(a => !(a.s?.flags & 16))); this.hudT -= dt; if (this.hudT <= 0) { this.hudT = .15; const o = R.order(), lead = o[0], all = o.length && o.every(x => x.ms != null || x.away); this.map.draw(o); standings(this.st.list, o); this.st.lap.textContent = `Lap ${clamp(Math.floor((lead?.dist || 0) / this.stage.world.L) + 1, 1, LAPS)}/${LAPS}`; this.st.time.textContent = clock(Math.max(0, R.t)); const w = who && o.find(x => x.slot === who.slot); this.st.now.textContent = w ? w.info.name : ''; if (all && !this.shown) { this.shown = true; setTimeout(() => { if (this.run === R) this.ui.append(put(el('over'), put(el('box wide'), results(R.order(), R.race), button('btn go', 'Next race', () => this.link.send(['lobby']))))); }, 2500); } if (!all) this.shown = false; } } else this.dir.update(dt, []); this.stage.draw(dt, who?.p);
+    const R = this.run; let who = null; if (R) { R.frame(dt); this.dir.t -= 0; who = this.dir.update(dt, R.actors().filter(a => !(a.s?.flags & 16))); this.hudT -= dt; if (this.hudT <= 0) { this.hudT = .15; const o = R.order(), lead = o[0], all = o.length && o.every(x => x.ms != null || x.away); this.map.draw(o); standings(this.st.list, o); this.st.lap.textContent = Run.place(this.stage.world, lead?.dist || 0); this.st.time.textContent = clock(Math.max(0, R.t)); const w = who && o.find(x => x.slot === who.slot); this.st.now.textContent = w ? w.info.name : ''; if (all && !this.shown) { this.shown = true; setTimeout(() => { if (this.run === R) this.ui.append(put(el('over'), put(el('box wide'), results(R.order(), R.race), button('btn go', 'Next race', () => this.link.send(['lobby']))))); }, 2500); } if (!all) this.shown = false; } } else this.dir.update(dt, []); this.stage.draw(dt, who?.p);
   }
 }
 window.tv = new TV();

@@ -5,6 +5,7 @@ import { sky, light, uT } from './look.js';
 import { Land, peaks } from './land.js';
 import { water } from './water.js';
 import { Wood, props } from './wood.js';
+import { trouble } from './trouble.js';
 import { Debris } from './cars.js';
 import { Fx } from './fx.js';
 
@@ -16,7 +17,7 @@ export class Stage {
   async build(say = () => {}) {
     say('Raising the mountains…'); await pause(); this.world = new World(); say('Planting the trees…'); await pause();
     const r = this.r = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: 'high-performance' }); r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1; r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap;
-    const s = this.scene = new THREE.Scene(); this.cam = new THREE.PerspectiveCamera(62, 1.8, .3, 2600); sky(s, r); this.sun = light(s, LEVELS[0][1]); this.land = new Land(this.world, s); peaks(s); water(this.world, s); await pause(); this.wood = new Wood(this.world, s, r); props(this.world, s); this.debris = new Debris(this.world, s); this.fx = new Fx(s, this.world); this.fwd = new THREE.Vector3(); this.focus = new THREE.Vector3();
+    const s = this.scene = new THREE.Scene(); this.cam = new THREE.PerspectiveCamera(62, 1.8, .3, 2600); sky(s, r); this.sun = light(s, LEVELS[0][1]); this.land = new Land(this.world, s); peaks(s); water(this.world, s); await pause(); this.wood = new Wood(this.world, s, r); props(this.world, s); this.trouble = trouble(this.world, s, this.wood); this.debris = new Debris(this.world, s); this.fx = new Fx(s, this.world); this.fwd = new THREE.Vector3(); this.focus = new THREE.Vector3();
     this.grade(0); say('Warming up the engines…'); await pause();
   }
   size(w, h) { this.W = w; this.H = h; this.r.setPixelRatio(this.sharp || Math.min(devicePixelRatio || 1, LEVELS[this.level][0])); this.r.setSize(w, h, false); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); }
@@ -26,7 +27,7 @@ export class Stage {
   watch(ms) { if (!this.auto || ms > 250) return; if (ms > 23) this.slow += ms; else this.slow = Math.max(0, this.slow - ms * .7); if (this.slow > 1500 && this.level < 3) { this.slow = -1500; this.grade(this.level + 1); } }
   // focus: what the shadows should be sharp around
   draw(dt, focus) {
-    this.time += dt; uT.value = this.time; const c = this.cam; c.updateMatrixWorld(); this.fwd.set(0, 0, -1).applyQuaternion(c.quaternion); this.land.update(c.position); const flat = this.fwd.clone().setY(0).normalize(); this.wood.update(c.position, flat); this.focus.copy(focus || c.position); this.sun.follow(this.focus, flat.multiplyScalar(focus ? .75 : 1)); this.debris.update(dt); if (Math.random() < dt * 7) this.fx.fall(c.position, this.fwd); this.fx.update(dt, c.position); this.r.render(this.scene, c);
+    this.time += dt; uT.value = this.time; this.scene.fog.near = this.time; const c = this.cam; c.updateMatrixWorld(); this.fwd.set(0, 0, -1).applyQuaternion(c.quaternion); this.land.update(c.position); const flat = this.fwd.clone().setY(0).normalize(); this.wood.update(c.position, flat); this.focus.copy(focus || c.position); this.sun.follow(this.focus, flat.multiplyScalar(focus ? .75 : 1)); this.debris.update(dt); this.trouble.update(); if (Math.random() < dt * 7) this.fx.fall(c.position, this.fwd); this.fx.update(dt, c.position); this.r.render(this.scene, c);
   }
 }
 

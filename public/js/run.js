@@ -1,20 +1,22 @@
 // One race as seen from one phone: my own car (computed here), everybody else's (heard from their phones),
-// laps, wrecks, new cars and the camera behind the car.
+// progress, jumps, wrecks, new cars and the camera behind the car.
 import * as THREE from 'three';
 import { Car, assist, STEP, TUNE } from './car.js';
 import { CARS, PAINTS, HELP, PANELS } from './specs.js';
 import { CarView } from './cars.js';
 import { Rival, Beat, pack, unpack } from './net.js';
 import { clamp, lerp, wrapAngle } from './util.js';
+import { VALLEYS, TROUBLE } from './world.js';
 
-export const LAPS = 3;
+export const LAPS = 1; // one big run around the mountain
 const PARTS = new Set(PANELS.map(p => p[0]).filter(n => !n.startsWith('wheel')));
 const A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3(), rgb = p => { const c = new THREE.Color(p).convertLinearToSRGB(); return [c.r, c.g, c.b]; };
 
+const NEWS = W => W.news ||= [...Object.values(TROUBLE).map(t => ({ s: t.lane[0][0] - 45, text: t.say })), { s: W.canyon.s - 200, text: 'Canyon jump! Full gas!' }];
 export class Run {
   // o: { stage, sound, race, slot, me, who, send, sendCar, now, say, solo }
   constructor(o) {
-    Object.assign(this, o); const W = this.world = o.stage.world; this.rivals = new Map(); this.acc = 0; this.tx = 0; this.clashes = {}; this.hud = {}; this.t = -9e9; this.beeps = 9; this.playing = o.race.cars.includes(o.slot); this.laps = -1; this.gate = 0; this.dist = -20; this.near = -1; this.lapAt = 0; this.best = null; this.done = null; this.wrong = 0; this.stuck = 0; this.safe = 0; this.swap = 0; this.input = { steer: 0, gas: 0, brake: 0 }; this.beat = new Beat(); this.at = new THREE.Vector3(); this.aq = new THREE.Quaternion(); this.camP = new THREE.Vector3(); this.camL = new THREE.Vector3(); this.wrecks = 0; this.tape = []; this.fov = 62;
+    Object.assign(this, o); const W = this.world = o.stage.world; this.rivals = new Map(); this.acc = 0; this.tx = 0; this.clashes = {}; this.hud = {}; this.t = -9e9; this.beeps = 9; this.playing = o.race.cars.includes(o.slot); this.laps = -1; this.gate = 0; this.dist = -20; this.near = -1; this.lapAt = 0; this.best = null; this.done = null; this.wrong = 0; this.stuck = 0; this.safe = 0; this.swap = 0; this.input = { steer: 0, gas: 0, brake: 0 }; this.beat = new Beat(); this.at = new THREE.Vector3(); this.aq = new THREE.Quaternion(); this.camP = new THREE.Vector3(); this.camL = new THREE.Vector3(); this.wrecks = 0; this.leap = 0; this.off = null; this.fallen = false; this.tape = []; this.fov = 62;
     if (this.playing) {
       const me = o.me, spec = CARS[me.car]; this.car = new Car(W, spec); this.car.help = me.help; this.car.shellHarm = HELP[me.help].harm; this.view = new CarView(spec, PAINTS[me.paint], o.stage.scene, o.stage.debris, { hero: true });
       // little drivers start at the front
@@ -40,6 +42,8 @@ export class Run {
     const now = this.now(), t = this.t = now - this.race.start; const n = Math.ceil(-t / 1000); if (t < 0 && n <= 3 && n < this.beeps) { this.beeps = n; this.sound.beep(false); this.say(String(n), 'count'); } else if (t >= 0 && this.beeps) { if (t < 1500) { this.sound.beep(true); this.say('GO!', 'count go'); } this.beeps = 0; }
     const jumped = this.beat.tick(now, dt), even = this.beat.t; for (const r of this.rivals.values()) { if (jumped) r.rebase(even); r.update(even, dt, this.car ? r.p.distanceTo(this.car.p) : 99); }
     if (this.car) this.mine(dt, t, input);
+    // cones: everybody's car knocks them over, on every phone
+    const W = this.world; for (const r of this.rivals.values()) if (r.s && !r.away) { A.set(0, 0, 1).applyQuaternion(r.q); W.bowl(r.p, A.x, A.z, r.spec.box[0], r.spec.box[3], r.v); } W.rollCones(dt); if (this.car?.bowled) { this.sound.cone(this.car.bowled); this.car.bowled = 0; }
     let near = null, nd = 1e9; const cam = this.stage.cam.position; for (const r of this.rivals.values()) { if (!r.s) continue; const d = r.p.distanceTo(cam); r.view.away(d * this.stage.cam.fov / 62); r.view.stop(r.s.flags & 2); if (d < nd) { nd = d; near = r; } if (d < 160) { this.stage.fx.trail(r.view, r.v, Math.abs(r.s.steer) * .5, r.s.gas, dt); if (d < 90) this.stage.fx.engine(this.hood(r.view), r.v, r.shell.dmg, dt); r.view.flap(dt, r.speed); } } this.sound.near(near, nd);
   }
   hood(v) { return C.set((Math.random() - .5) * .5, .5, v.spec.box[3] * .6).applyQuaternion(v.q).add(v.p); }
@@ -51,11 +55,15 @@ export class Run {
     const s = ((Math.round(this.dist) % L) + L) % L; let act; if (this.done) { act = assist(c, { ...I }, 2, s); act.gas = Math.min(act.gas, .3); if (c.speed > 13) act.gas = 0; } else act = started ? assist(c, I, c.help, s) : { ...I }; act.off = !started;
     const air = c.air, vy = c.v.y, wet = c.wet; this.acc = Math.min(this.acc + dt, .1); while (this.acc >= STEP) { this.acc -= STEP; if (!started) { c.v.x *= .9; c.v.z *= .9; } c.step(STEP, act); } if (!started) c.gas = input.gas;
     if (c.broken) { c.broken = false; const help = c.help; c.set(c.spec); c.help = help; this.newCar(); }
-    if (air > .3 && c.on) this.sound.land(-vy + 2); if (wet < .1 && c.wet > .15 && c.speed > 6) this.sound.splash(c.speed);
+    if (air > .3 && c.on) this.sound.land(-vy + 2);
+    // how far was that jump?
+    if (!c.on && !this.off) this.off = c.p.clone(); else if (c.on && this.off) { const m = Math.hypot(c.p.x - this.off.x, c.p.z - this.off.z); this.off = null; if (air > .55 && started && !this.done && !this.safe && !c.shell.wreck && !this.fallen && !W.fell(c.p)) { this.leap = Math.max(this.leap, m); this.say(`${m > 38 ? 'Huge jump' : 'Jump'}: ${Math.round(m)} m`, 'nice', 1.6); if (m > 38) this.sound.gate(); } }
+    // into the canyon: a new car waits on the other side
+    if (!this.fallen && started && W.fell(c.p)) { this.fallen = true; this.sound.splash(24); if (!this.done) this.swap = Math.min(HELP[c.help].swap, 3); } if (wet < .1 && c.wet > .15 && c.speed > 6) this.sound.splash(c.speed);
     // other cars
     if (started && !this.safe && !this.done) for (const r of this.rivals.values()) { if (r.safe || r.away) continue; const j = c.clash({ p: r.p, v: r.v, q: r.q, spec: r.spec }); if (j) { if (this.time - (this.clashes[r.slot] || -9) > .45 && j.hard > .4) this.send(['x', ['bump', r.slot, j.j, j.r]]); this.clashes[r.slot] = this.time; if (j.hard > .4) r.knock(A.fromArray(j.j), this.beat.t); if (j.hard > 1 || (Math.random() < .35 && B.copy(c.v).sub(r.v).lengthSq() > 9)) for (let i = 0; i < Math.min(6, 1 + j.hard); i++) this.stage.fx.spark(B.fromArray(j.r).add(r.p), c.v); } }
     // crashes
-    for (const h of c.hits.splice(0)) { this.sound.crash(h.v, h.v < 3 ? .5 : 1); this.break(this.view, h, h.off || [], c.v, PAINTS[this.me.paint], c.shell); if (h.v > 5) this.shake = Math.min(1, h.v / 16); if (h.v > 2.4) this.send(['x', ['hit', h.p, h.d, h.v, h.off ? h.h : 0, h.k]]); if (h.wreck) { this.swap = HELP[c.help].swap; this.wrecks++; this.crashed = true; } }
+    for (const h of c.hits.splice(0)) { this.sound.crash(h.v, h.v < 3 ? .5 : 1); this.break(this.view, h, h.off || [], c.v, PAINTS[this.me.paint], c.shell); if (h.v > 5) this.shake = Math.min(1, h.v / 16); if (h.v > 2.4) this.send(['x', ['hit', h.p, h.d, h.v, h.off ? h.h : 0, h.k]]); if (h.wreck) { if (!this.fallen) this.swap = HELP[c.help].swap; this.wrecks++; this.crashed = true; } }
     // what hangs loose gets blown off sooner or later
     for (const k of [...c.shell.loose]) if (Math.random() < dt * clamp((c.speed - 9) / 30, 0, 1) * .3) { c.shell.drop(k); this.view.tear(k, c.v, 3); this.send(['x', ['off', k]]); this.sound.crash(3, .5); }
     if (this.swap > 0) { this.swap -= dt; this.say(`New car in ${Math.max(1, Math.ceil(this.swap))}`, 'wreck', .3); if (this.swap <= 0) this.newCar(); }
@@ -65,31 +73,36 @@ export class Run {
     // The picture. The physics move in fixed steps, so draw the car where it is between two of them.
     this.between(); this.view.pose(this.at, this.aq, c.wheels.map(w => w.len), c.wheels.map(w => w.spin), -c.steer); this.view.setMud(clamp(this.view.mud + dt * (c.speed * .00022 + (c.wet > .1 ? c.speed * .0009 : 0)), 0, .85));
     if (started) this.stage.fx.trail(this.view, c.v, c.slide, act.gas, dt); this.stage.fx.engine(this.hood(this.view), c.v, c.shell.dmg, dt); this.view.flap(dt, c.speed);
-    this.view.stop(act.brake > .1); this.sound.drive(c, c.shell.dead); this.follow(dt); if (started) { this.count(t); if (this.solo && !this.test) this.haunt(t); }
+    this.view.stop(act.brake > .1); this.sound.drive(c, c.shell.dead); this.sound.fire(W.fires.reduce((d, f) => Math.min(d, Math.hypot(f.x - c.p.x, f.z - c.p.z)), 99)); this.follow(dt); if (started) { this.count(t); if (this.solo && !this.test) this.haunt(t); }
     // tell the others, 20 times a second
     this.tx += dt; if (this.tx > .05) { this.tx = Math.min(this.tx - .05, .05); if (this.sendCar) this.sendCar(pack({ t: Math.round(this.beat.t - this.acc * 1000), p: c.p, v: c.v, q: c.q, w: c.w, steer: c.steer / .45, gas: c.gas, dmg: c.shell.dmg, dist: this.dist, flags: (c.on ? 1 : 0) | (act.brake ? 2 : 0) | (this.safe ? 4 : 0) | (c.shell.dead ? 8 : 0) | (this.done ? 16 : 0) })); }
   }
   between() { const c = this.car, e = this.acc; this.at.copy(c.p).addScaledVector(c.v, e); Q.set(c.w.x * e / 2, c.w.y * e / 2, c.w.z * e / 2, 0).multiply(c.q); this.aq.set(c.q.x + Q.x, c.q.y + Q.y, c.q.z + Q.z, c.q.w + Q.w).normalize(); }
-  back() { const s = this.dist, W = this.world; let side = 0; for (const o of [0, 2.4, -2.4, 3.6, -3.6]) { const p = W.spot(s, o); side = o; if (![...this.rivals.values()].some(r => r.s && Math.hypot(r.p.x - p.x, r.p.z - p.z) < 5)) break; } this.car.put(W.spot(s, side)); this.ang = Math.atan2(this.car.p.z, this.car.p.x); this.safe = 1.6; this.stuck = 0; this.snap(); }
+  back() { const W = this.world, l = Math.max(0, this.laps) * W.L, s = this.laps < 0 ? this.dist : W.safeSpot(this.dist, this.fallen || W.fell(this.car.p)); if (this.laps >= 0) this.dist = l + s; this.near = -1; this.fallen = false; this.off = null; let side = 0; const way = W.lane[((Math.round(s) % W.L) + W.L) % W.L]; for (const o of [0, 2.4, -2.4, 3.6, -3.6]) { const p = W.spot(s, side = o * (way ? .5 : 1) + way); if (![...this.rivals.values()].some(r => r.s && Math.hypot(r.p.x - p.x, r.p.z - p.z) < 5)) break; } this.car.put(W.spot(s, side)); this.ang = Math.atan2(this.car.p.z, this.car.p.x); this.safe = 1.6; this.stuck = 0; this.snap(); }
   newCar() { this.swap = 0; this.car.fresh(); this.view.fresh(); this.send(['x', ['new']]); this.back(); this.sound.shiny(); this.say('Good as new!', 'nice', 1.2); }
   // test drive: straight to a valley
-  jump(i) { const g = this.world.gates; if (this.car.shell.wreck) return; this.laps = Math.max(0, this.laps); this.gate = i + 1 > 6 ? 0 : i + 1; this.near = -1; this.dist = (i ? g[i].s : 0) + 40; this.back(); }
+  jump(i, at) { const g = this.world.gates; if (this.car.shell.wreck) return; this.laps = Math.max(0, this.laps); this.gate = i + 1 > 6 ? 0 : i + 1; this.near = -1; this.dist = at ?? (i ? g[i].s : 0) + 40; this.laps = 0; this.back(); }
   reset() { if (!this.car || this.t < 0 || this.done || this.car.shell.wreck || this.safe > .4) return; this.back(); }
 
   // laps and gates. A gate counts wherever you cross its line, as long as they come in order.
   count(t) {
     const c = this.car, W = this.world, g = W.gates[this.gate], a = Math.atan2(c.p.z, c.p.x), d0 = wrapAngle(this.ang - g.a), d1 = wrapAngle(a - g.a); this.ang = a;
     if (!this.done && d0 < 0 && d1 >= 0 && d1 - d0 < .6) {
-      if (this.gate === 0) { this.laps++; if (this.laps > 0) { const lap = t - this.lapAt; if (!this.best || lap < this.best) this.best = lap; this.lapDone(lap); if (this.laps >= LAPS && !this.test) this.finish(t); else { this.sound.lap(); this.say(this.laps === LAPS - 1 ? 'Last lap!' : `Lap ${this.laps + 1}`, 'nice', 1.8); } } this.lapAt = this.laps ? t : 0; } else this.sound.gate();
+      if (this.gate === 0) { this.laps++; if (this.laps > 0) { const lap = t - this.lapAt; if (!this.best || lap < this.best) this.best = lap; this.lapDone(lap); if (this.laps >= LAPS && !this.test) this.finish(t); else if (this.test) this.sound.lap(); else { this.sound.lap(); this.say(this.laps === LAPS - 1 ? 'Last lap!' : `Lap ${this.laps + 1}`, 'nice', 1.8); } } this.lapAt = this.laps ? t : 0; } else this.sound.gate();
       this.gate = (this.gate + 1) % W.gates.length; this.near = -1;
     }
     const G = W.gates, prev = G[(this.gate + 6) % 7].s, next = G[this.gate].s; if (this.laps < 0) this.dist = -clamp(Math.hypot(c.p.x - W.P[0][0], c.p.z - W.P[0][1]), 1, 60);
     else { const [s, off] = W.nearest(c.p.x, c.p.z, prev, next, this.scan = this.near >= 0 && (this.tick = (this.tick || 0) + 1) % 20 ? this.near : -1); this.near = s; this.dist = this.laps * W.L + s; c.forward(A); const T = W.T[s % W.L], along = c.v.x * T[0] + c.v.z * T[1]; this.wrong = along < -3 && off < 25 && c.speed > 4 && !c.shell.wreck ? this.wrong + 1 / 60 : 0; if (this.wrong > 1.2) this.say('Turn around', 'wreck', .3); }
+    // a word before each trouble, once
+    const at = this.dist - Math.max(0, this.laps) * W.L, next1 = this.laps < 0 || this.done ? null : NEWS(W).find(n => at > n.s && at < n.s + 60); if (next1 && this.told !== next1.text) { this.told = next1.text; this.say(next1.text, 'nice', 2.4); this.sound.gate(); }
     if ((this.keep = (this.keep || 0) + 1) % 60 === 0 && !this.solo) try { sessionStorage.setItem('bb-run' + this.slot, JSON.stringify([this.race.n, this.laps, this.gate, this.dist, this.lapAt, this.best])); } catch {}
   }
   // after a reload: carry on where you were
   recall() { let r; try { r = JSON.parse(sessionStorage.getItem('bb-run' + this.slot)); } catch {} if (!r || r[0] !== this.race.n || this.race.done[this.slot]) return; [, this.laps, this.gate, this.dist, this.lapAt, this.best] = r; if (this.laps >= 0) this.back(); }
-  finish(t) { this.done = t; this.sound.win(); this.say('Finished!', 'count go', 2.5); this.send(['done', this.race.n, Math.round(t), Math.round(this.best)]); this.onDone?.(); }
+  finish(t) { this.done = t; this.sound.win(); this.say('Finished!', 'count go', 2.5); this.send(['done', this.race.n, Math.round(t), Math.round(this.leap * 10)]); this.onDone?.(); }
+
+  // which valley somebody is in
+  static place(W, dist) { const s = ((dist % W.L) + W.L) % W.L; let v = 0; W.gates.forEach((g, i) => { if (i && s >= g.s) v = i; }); return VALLEYS[v % 6]; }
 
   /* ---- the camera behind the car ---- */
   snap() { const c = this.car; c.forward(A).setY(0).normalize(); this.dir = Math.atan2(A.x, A.z); this.between(); this.camY = this.at.y; this.follow(0); }
@@ -101,15 +114,15 @@ export class Run {
   }
 
   /* ---- alone on the road: race your own best lap ---- */
-  loadGhost() { let g; try { g = JSON.parse(localStorage.getItem('bb-ghost')); } catch {} if (g?.t && Array.isArray(g.l)) { this.old = g; const spec = CARS[g.car] || CARS[0]; this.gv = new CarView(spec, '#bfe3ff', this.stage.scene, this.stage.debris, { ghost: true }); this.gv.show(false); } }
+  loadGhost() { let g; try { g = JSON.parse(localStorage.getItem('bb-ghost-2')); } catch {} if (g?.t && Array.isArray(g.l)) { this.old = g; const spec = CARS[g.car] || CARS[0]; this.gv = new CarView(spec, '#bfe3ff', this.stage.scene, this.stage.debris, { ghost: true }); this.gv.show(false); } }
   haunt(t) {
     if (this.done) { this.gv?.show(false); return; } const T = t - this.lapAt; if (this.laps < 0) return; const c = this.car, k = Math.floor(T / 100); if (this.tape.length <= k) this.tape.push([c.p.x, c.p.y, c.p.z, c.q.x, c.q.y, c.q.z, c.q.w].map(v => Math.round(v * 100) / 100));
     if (this.gv) { const l = this.old.l, a = l[k], b = l[k + 1]; this.gv.show(!!b); if (b) { const u = T / 100 - k; this.gv.p.set(lerp(a[0], b[0], u), lerp(a[1], b[1], u), lerp(a[2], b[2], u)); this.gv.q.set(a[3], a[4], a[5], a[6]).slerp(Q.set(b[3], b[4], b[5], b[6]), u).normalize(); this.gv.settle(this.world, 1 / 60, 0, Math.hypot(b[0] - a[0], b[2] - a[2]) * 10); } }
   }
-  lapDone(ms) { if (!this.solo || this.test) return; if (this.tape.length > 100 && (!this.old || ms < this.old.t)) { this.old = { t: ms, car: this.me.car, l: this.tape }; try { localStorage.setItem('bb-ghost', JSON.stringify(this.old)); } catch {} if (!this.gv) this.gv = new CarView(CARS[this.me.car], '#bfe3ff', this.stage.scene, this.stage.debris, { ghost: true }); this.record = true; } this.tape = []; }
+  lapDone(ms) { if (!this.solo || this.test) return; if (this.tape.length > 100 && (!this.old || ms < this.old.t)) { this.old = { t: ms, car: this.me.car, l: this.tape }; try { localStorage.setItem('bb-ghost-2', JSON.stringify(this.old)); } catch {} if (!this.gv) this.gv = new CarView(CARS[this.me.car], '#bfe3ff', this.stage.scene, this.stage.debris, { ghost: true }); this.record = true; } this.tape = []; }
 
   // everybody, best first: { slot, info, dist, ms, me }
-  order() { const D = this.race.done, l = []; for (const slot of this.race.cars) { const mine = slot === this.slot, r = this.rivals.get(slot), info = mine ? this.me : r?.info; if (!info) continue; l.push({ slot, info, dist: mine ? this.dist : r.dist, ms: D[slot]?.[0] ?? (mine && this.done ? this.done : null), best: D[slot]?.[1] ?? null, me: mine, away: r?.away, p: mine ? this.car.p : r.p }); } return l.sort((a, b) => a.ms != null || b.ms != null ? (a.ms ?? 1e12) - (b.ms ?? 1e12) : b.dist - a.dist); }
+  order() { const D = this.race.done, l = []; for (const slot of this.race.cars) { const mine = slot === this.slot, r = this.rivals.get(slot), info = mine ? this.me : r?.info; if (!info) continue; l.push({ slot, info, dist: mine ? this.dist : r.dist, ms: D[slot]?.[0] ?? (mine && this.done ? this.done : null), leap: (D[slot]?.[1] ?? (mine ? this.leap * 10 : 0)) / 10, me: mine, away: r?.away, p: mine ? this.car.p : r.p }); } return l.sort((a, b) => a.ms != null || b.ms != null ? (a.ms ?? 1e12) - (b.ms ?? 1e12) : b.dist - a.dist); }
   actors() { const l = [...this.rivals.values()].filter(r => r.s && !r.away); if (this.car) l.push({ p: this.car.p, v: this.car.v, q: this.car.q, dist: this.dist, spec: this.car.spec, slot: this.slot }); return l; }
   free() { this.view?.free(); this.gv?.free(); for (const r of this.rivals.values()) r.view.free(); this.rivals.clear(); this.sound.quiet(); }
 }

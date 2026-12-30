@@ -1,7 +1,7 @@
 // Trees, bushes, rocks, grass and the things people put along the road.
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { N, CELL, HALF, SUN, ROAD_W } from './world.js';
+import { N, CELL, HALF, SUN, ROAD_W, DECK_W } from './world.js';
 import { rng, noise, clamp, TAU } from './util.js';
 import { detail, uT } from './look.js';
 import { patch, maps } from './land.js';
@@ -51,13 +51,14 @@ const leaves = m => patch(m, s => {
 });
 const TINTS = [['#f0b41c', '#e8a013', '#f5cd3a', '#d9b431', '#b9b03a'], ['#b05c2c', '#984b29', '#c98234', '#7d3f28', '#cf9a3e'], ['#2e4a2c', '#38552f', '#27402b', '#41592d'], ['#8c7a2c', '#a5561e', '#6c742f', '#b8892a']].map(l => l.map(c => new THREE.Color(c)));
 
+const CHAR = new THREE.Color('#4a2a14');
 export class Wood {
   constructor(w, scene, r, o = {}) {
     this.w = w; this.near = o.near || 95; this.at = P(1e9, 0, 0); this.kinds = [0, 1, 2, 3].map(k => {
       const list = w.trees.filter(t => t.k === k), geo = tree(k), map = sheet(k), mat = leaves(new THREE.MeshLambertMaterial({ map, side: THREE.DoubleSide, alphaTest: .42 })), max = k === 3 ? 260 : 420, mesh = new THREE.InstancedMesh(geo, mat, max);
       mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(max * 3), 3); mesh.castShadow = k !== 3; mesh.receiveShadow = true; mesh.frustumCulled = false; mesh.count = 0; mesh.customDepthMaterial = patch(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map, alphaTest: .42 }), s => { s.vertexShader = 'attribute float leafy; varying float vLeaf;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvLeaf = leafy;'); s.fragmentShader = 'varying float vLeaf;\n' + s.fragmentShader.replace('#include <alphatest_fragment>', 'if (vLeaf > .5 && diffuseColor.a < .42) discard;'); }); scene.add(mesh);
-      for (const t of list) { t.y = w.height(t.x, t.z); t.m = new THREE.Matrix4().compose(P(t.x, t.y, t.z), new THREE.Quaternion().setFromEuler(new THREE.Euler((t.t - .5) * .1, t.t * 40, 0)), P(t.s, t.s * (.9 + (t.t * 7 % 1) * .25), t.s)); t.c = TINTS[k][Math.floor(t.t * 97) % TINTS[k].length]; }
-      const far = k === 3 ? null : this.flat(list, geo, mat, k, r, scene); return { list, mesh, max, far };
+      for (const t of list) { t.y = w.height(t.x, t.z); t.m = new THREE.Matrix4().compose(P(t.x, t.y, t.z), new THREE.Quaternion().setFromEuler(new THREE.Euler((t.t - .5) * .1, t.t * 40, 0)), P(t.s, t.s * (.9 + (t.t * 7 % 1) * .25), t.s)); t.c = t.burn ? CHAR : TINTS[k][Math.floor(t.t * 97) % TINTS[k].length]; }
+      const far = k === 3 ? null : this.flat(list, geo, mat, k, r, scene); return { list, mesh, max, far, geo, mat };
     });
     this.stones(w, scene); fillMirror(w); if (o.grass !== 0) this.grass(w, scene, o.grass || 9000);
   }
@@ -108,7 +109,7 @@ void main(){ vec2 at = uC + mod(aO.xy - uC, ${D.toFixed(1)}) - ${(D / 2).toFixed
 }
 
 /* ---- signs, fences and the start line ---- */
-function board(text, bg, fg, w = 512, h = 128) { const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); x.fillStyle = bg; x.fillRect(0, 0, w, h); for (let i = 0; i < 90; i++) { x.fillStyle = `rgba(40,20,0,${Math.random() * .09})`; x.fillRect(0, Math.random() * h, w, 1 + Math.random() * 3); } x.fillStyle = fg; x.font = `900 ${h * .62}px system-ui, sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(text, w / 2, h * .54, w * .92); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; }
+export function board(text, bg, fg, w = 512, h = 128) { const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); x.fillStyle = bg; x.fillRect(0, 0, w, h); for (let i = 0; i < 90; i++) { x.fillStyle = `rgba(40,20,0,${Math.random() * .09})`; x.fillRect(0, Math.random() * h, w, 1 + Math.random() * 3); } x.fillStyle = fg; x.font = `900 ${h * .62}px system-ui, sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(text, w / 2, h * .54, w * .92); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; }
 export function props(w, scene) {
   const wood = new THREE.MeshLambertMaterial({ color: '#7a5a3a' }), post = [], M = new THREE.Matrix4(), add = (g, x, y, z, a) => post.push(g.applyMatrix4(M.makeRotationY(a).setPosition(x, y, z)));
   // sharp corners get arrow boards on the outside
@@ -117,11 +118,24 @@ export function props(w, scene) {
   // log gates at the passes, a banner at the start
   const arch = (s, text, bg, fg, tall) => { const q = w.spot(s), hw = ROAD_W + 1.9, y = w.height(q.x, q.z), rx = -Math.cos(q.a), rz = Math.sin(q.a); for (const e of [-1, 1]) { const x = q.x + rx * hw * e, z = q.z + rz * hw * e, b = w.height(x, z); add(new THREE.CylinderGeometry(.2, .26, tall + 1.6 + y - b, 8).translate(0, (tall + 1.6 + y - b) / 2 - .8, 0), x, b, z, 0); } add(new THREE.CylinderGeometry(.16, .18, hw * 2 + 1.4, 8).rotateZ(Math.PI / 2), q.x, y + tall + .2, q.z, q.a); add(new THREE.CylinderGeometry(.13, .14, hw * 2 + .6, 8).rotateZ(Math.PI / 2), q.x, y + tall - 1.35, q.z, q.a); for (const f of [0, Math.PI]) { const m = new THREE.Mesh(new THREE.PlaneGeometry(hw * 1.55, 1.3), new THREE.MeshLambertMaterial({ map: board(text, bg, fg, 1024, 128) })); m.position.set(q.x + Math.sin(q.a + f) * .2, y + tall - .58, q.z + Math.cos(q.a + f) * .2); m.rotation.y = q.a + f; m.castShadow = true; scene.add(m); } return [q, y]; };
   arch(0, 'START  ·  FINISH', '#b8321d', '#fff4dd', 5.6); w.gates.slice(1).forEach((g, i) => arch(g.s, ['MAPLE HILLS', 'THE PINEWOOD', 'BOULDER BEND', 'THE GOLDEN MILE', 'THREE FORDS', 'ASPEN MEADOW'][i], '#5b4029', '#f4dfb4', 5.2));
+  arch(w.canyon.s - 130, 'CANYON JUMP  ·  FULL GAS', '#c2571a', '#fff4dd', 5.4);
+  // the ramps: planks on beams, held up by posts, with a painted edge
+  const planks = [], red = [], beam = (g, l, j, u, v, y, a) => l.push(g.applyMatrix4(M.makeRotationFromEuler(new THREE.Euler(-a, Math.atan2(j.tx, j.tz), 0, 'YXZ')).setPosition(j.x + j.tx * u - j.tz * v, y, j.z + j.tz * u + j.tx * v)));
+  for (const j of w.jumps) {
+    const at = u => { const q = u / j.run + 1; return [j.y0 + j.m * j.run * q + j.rise * q * q, Math.atan(j.m + 2 * j.rise * q / j.run)]; };
+    for (let u = -j.run + .2, i = 0; u < 0; u += .46, i++) { const [y, a] = at(u); beam(new THREE.BoxGeometry(DECK_W * 2 + noise(i * 1.7, j.s) * .3, .09, .41), planks, j, u, noise(i * 2.3, j.s + 9) * .1, y - .045, a); }
+    for (const v of [-DECK_W + .5, 0, DECK_W - .5]) for (let u = -j.run * .6; u < 0; u += 1.5) { const [y, a] = at(u + .7); beam(new THREE.BoxGeometry(.18, .26, 1.7), post, j, u + .7, v, y - .22, a); }
+    for (const u of [-.4, -3.2, -6]) for (const v of [-DECK_W + .5, 0, DECK_W - .5]) { const y = at(u)[0], b = w.land(j.x + j.tx * u - j.tz * v, j.z + j.tz * u + j.tx * v), h = Math.min(y - b, 5) + .6; if (h > .75) beam(new THREE.CylinderGeometry(.13, .15, h, 7), post, j, u, v, y - .15 - h / 2, 0); }
+    // a red and white edge says: this is where it ends
+    for (let v = -DECK_W + .45, i = 0; v < DECK_W; v += .9, i++) { const [y, a] = at(-.25); beam(new THREE.BoxGeometry(.88, .1, .5), i % 2 ? red : planks, j, -.25, v, y - .035, a); }
+    for (const v of [-DECK_W - .15, DECK_W + .15]) for (const u of [-j.run + 1, -j.run / 2, -.8]) { const y = at(u)[0]; beam(new THREE.BoxGeometry(.16, 1.5, .16), red, j, u, v, y + .45, 0); }
+  }
+  for (const [l, color] of [[planks, '#a88a62'], [red, '#b8321d']]) { const g = mergeGeometries(l.map(q => q.toNonIndexed())), n = g.attributes.position.count, c = new Float32Array(n * 3); for (let i = 0; i < n; i++) c.fill(.78 + .3 * ((Math.sin(Math.floor(i / 36) * 91.7) * 43758.5) % 1 + 1) % 1 * .6, i * 3, i * 3 + 3); g.setAttribute('color', new THREE.BufferAttribute(c, 3)); const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color, vertexColors: true })); m.castShadow = m.receiveShadow = true; scene.add(m); }
   // chequered line, following the ground
   const c = document.createElement('canvas'); c.width = 64; c.height = 16; const x = c.getContext('2d'); for (let j = 0; j < 4; j++) for (let i = 0; i < 16; i++) { x.fillStyle = (i + j) % 2 ? '#efe9dc' : '#221c16'; x.fillRect(i * 4, j * 4, 4, 4); } const t = new THREE.CanvasTexture(c); t.magFilter = THREE.NearestFilter; t.colorSpace = THREE.SRGBColorSpace;
   const lg = new THREE.PlaneGeometry(ROAD_W * 2, 2, 12, 2).rotateX(-Math.PI / 2), q = w.spot(0); lg.applyMatrix4(M.makeRotationY(q.a).setPosition(q.x, 0, q.z)); const pa = lg.attributes.position; for (let i = 0; i < pa.count; i++) pa.setY(i, w.height(pa.getX(i), pa.getZ(i)) + .03); const line = new THREE.Mesh(lg, new THREE.MeshLambertMaterial({ map: t, transparent: true, opacity: .8, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 })); line.receiveShadow = true; scene.add(line);
   // a rail fence along the start meadow and the Golden Mile
-  for (const [a, b] of [[w.L - 130, w.L - 14], [14, 120], [w.sAt(222), w.sAt(256)]]) for (let s = a; s < b; s += 4) for (const e of [-1, 1]) { const p = w.spot(s, e * (ROAD_W + 4.4)), n = w.spot(s + 4, e * (ROAD_W + 4.4)), y0 = w.height(p.x, p.z), y1 = w.height(n.x, n.z); if (w.water(p.x, p.z) > -90 || w.water(n.x, n.z) > -90) continue; add(new THREE.BoxGeometry(.13, 1.5, .13), p.x, y0 + .35, p.z, p.a); const L = Math.hypot(n.x - p.x, n.z - p.z), tilt = Math.atan2(y1 - y0, L), dir = Math.atan2(n.x - p.x, n.z - p.z); for (const h of [.5, .92]) post.push(new THREE.BoxGeometry(.06, .13, L + .1).applyMatrix4(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(-tilt, dir, 0, 'YXZ')).setPosition((p.x + n.x) / 2, (y0 + y1) / 2 + h, (p.z + n.z) / 2))); }
+  for (const [a, b] of [[w.L - 130, w.L - 14], [14, 120], [w.sAt(222), w.sAt(256)]]) for (let s = a; s < b; s += 4) for (const e of [-1, 1]) { const p = w.spot(s, e * (ROAD_W + 4.4)), n = w.spot(s + 4, e * (ROAD_W + 4.4)), y0 = w.height(p.x, p.z), y1 = w.height(n.x, n.z); if (Math.abs(y1 - y0) > 1.6 || w.G[w.cell(p.x, p.z)] < 16 || w.G[w.cell(n.x, n.z)] < 16 || w.water(p.x, p.z) > -90 || w.water(n.x, n.z) > -90) continue; add(new THREE.BoxGeometry(.13, 1.5, .13), p.x, y0 + .35, p.z, p.a); const L = Math.hypot(n.x - p.x, n.z - p.z), tilt = Math.atan2(y1 - y0, L), dir = Math.atan2(n.x - p.x, n.z - p.z); for (const h of [.5, .92]) post.push(new THREE.BoxGeometry(.06, .13, L + .1).applyMatrix4(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(-tilt, dir, 0, 'YXZ')).setPosition((p.x + n.x) / 2, (y0 + y1) / 2 + h, (p.z + n.z) / 2))); }
   const all = new THREE.Mesh(mergeGeometries(post.map(g => { g = g.index ? g.toNonIndexed() : g; return g; })), wood); all.castShadow = all.receiveShadow = true; scene.add(all);
   void clamp;
 }

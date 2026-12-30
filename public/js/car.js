@@ -46,7 +46,7 @@ export class Car {
     this.world = world; this.p = V(); this.v = V(); this.w = V(); this.q = new THREE.Quaternion(); this.set(spec);
   }
   set(spec) {
-    this.spec = spec; this.shell = new Shell(spec); this.steer = 0; this.rpm = 0; this.gas = 0; this.hits = []; this.acc = null; this.pull = 0; this.help = 0; this.over = 0; this.slide = 0; this.wet = 0; this.air = 0; this.on = 0; this.halt = 0; this.level = 0;
+    this.spec = spec; this.shell = new Shell(spec); this.steer = 0; this.rpm = 0; this.gas = 0; this.hits = []; this.acc = null; this.pull = 0; this.help = 0; this.over = 0; this.slide = 0; this.wet = 0; this.air = 0; this.on = 0; this.halt = 0; this.soft = 1; this.oil = 0; this.heat = 0; this.bowled = 0; this.level = 0;
     const [w, lo, hi, l] = spec.box, m = spec.m, h = hi - lo;
     this.I = [m * (h * h + 4 * l * l) / 12 * 1.15, m * (4 * w * w + 4 * l * l) / 12 * 1.1, m * (h * h + 4 * w * w) / 12 * 1.5];
     this.k = m / 4 * (Math.PI * 2 * spec.freq) ** 2; this.c = 2 * spec.damp * Math.sqrt(this.k * m / 4);
@@ -73,6 +73,7 @@ export class Car {
   }
   // gather one crash out of the many small touches it is made of
   bump(r, n, dv) {
+    dv *= this.soft;
     if (dv < .25) return;
     if (!this.acc) this.acc = { t: 0, v: 0, p: V(), d: V() };
     const a = this.acc; a.v += dv; a.p.addScaledVector(r, dv); a.d.addScaledVector(n, dv);
@@ -98,16 +99,16 @@ export class Car {
     this.gas = dead ? 0 : input.gas; this.rpm = clamp(av / top, 0, 1.1);
     f.copy(v).multiplyScalar(-m * s.pw / (top * top * top) * v.length() * .93); f.y -= m * G * TUNE.gravity; v.addScaledVector(f, dt / m);
 
-    let on = 0, slide = 0, wet = 0; const lift = .62;
+    let on = 0, slide = 0, wet = 0, oil = 0; const lift = .62;
     for (const o of this.wheels) {
       if (this.shell.gone.has('wheel' + o.i)) { o.on = false; continue; }
       hp.set(o.x, o.y, o.z).applyQuaternion(q); const ox = p.x + hp.x, oy = p.y + hp.y, oz = p.z + hp.z;
       // how far down the spring's line is the ground?
-      let t = o.len + o.r, un = 1; for (let i = 0; i < 2; i++) { const x = ox - up.x * t, z = oz - up.z * t; W.normal(x, z, n); un = up.dot(n); t += (oy - up.y * t - W.ground(x, z)) * n.y / Math.max(.25, un); }
+      let t = o.len + o.r, un = 1; for (let i = 0; i < 2; i++) { const x = ox - up.x * t, z = oz - up.z * t; W.normal(x, z, n, oy); un = up.dot(n); t += (oy - up.y * t - W.ground(x, z, oy)) * n.y / Math.max(.25, un); }
       let len = clamp(t - o.r, 0, s.travel); const free = t - o.r > s.travel || un < .25; if (free) len = Math.min(s.travel, o.len + 4 * dt);
       const rate = (o.len - len) / dt; o.len = len; o.on = !free; o.load = 0;
       if (n.y < .6 || t - o.r < -.12) { // a wall or a very hard landing: the wheel itself hits
-        r.copy(hp).addScaledVector(up, -len); const pen = o.r - (p.y + r.y - W.height(p.x + r.x, p.z + r.z)) * n.y; if (pen > 0) { r.addScaledVector(n, -o.r * .8); this.touch(r, n, .05, .4); p.addScaledVector(n, Math.min(pen, .3) * .25); }
+        r.copy(hp).addScaledVector(up, -len); const pen = o.r - (p.y + r.y - W.height(p.x + r.x, p.z + r.z, p.y)) * n.y; if (pen > 0) { r.addScaledVector(n, -o.r * .8); this.touch(r, n, .05, .4); p.addScaledVector(n, Math.min(pen, .3) * .25); }
         if (n.y < .6) { o.on = false; continue; }
       }
       if (free) { o.spin += vf / o.r * dt; continue; }
@@ -116,7 +117,8 @@ export class Car {
       f.copy(up).lerp(n, .5).normalize().multiplyScalar(o.load * dt); this.push(r, f);
       // grip
       const c = W.cell(gx, gz), road = Math.abs(W.D[c]) < 6.3, deep = clamp(W.W[c] - W.height(gx, gz), 0, 1.2), steep = smooth(.66, .8, n.y); o.road = road; o.wet = deep; wet = Math.max(wet, deep);
-      const mu = (road ? s.road : s.wild) * lerp(.12, 1, steep) * (deep > .05 ? .82 : 1) * (this.help === 2 ? 1.14 : 1.02) * TUNE.grip, a = o.rear ? 0 : -this.steer, ca = Math.cos(a), sa = Math.sin(a);
+      const slick = W.oil(gx, gz); oil += slick / 4;
+      const mu = (1 - slick * (this.help === 2 ? .45 : .85)) * (road ? s.road : s.wild) * lerp(.12, 1, steep) * (deep > .05 ? .82 : 1) * (this.help === 2 ? 1.14 : 1.02) * TUNE.grip, a = o.rear ? 0 : -this.steer, ca = Math.cos(a), sa = Math.sin(a);
       t1.set(sa, 0, ca).applyQuaternion(q); t1.addScaledVector(n, -t1.dot(n)).normalize(); side.crossVectors(n, t1);
       vp.crossVectors(w, r).add(v); const vl = vp.dot(t1), vs = vp.dot(side), cap = mu * o.load, slip = Math.atan2(vs, Math.abs(vl) + 1.4), peak = o.rear ? .17 : .15, u = Math.abs(slip) / peak;
       let fx = drive / 4 * (o.rear ? 1.25 : .75); if (brake) fx -= clamp(vl * m / 4 / dt * .4, -1, 1) * Math.min(brake * m / 4 * 9.5 * (o.rear ? .8 : 1.2), Math.abs(vl) * m / 4 / dt * .4);
@@ -129,16 +131,22 @@ export class Car {
     }
     // The brakes are far better than real ones on dirt. The extra goes straight against the way the car moves, not through the tyres, so it can't tip the car and the tyres stay free to steer.
     if (brake && on && !dead) { const x = STOP * TUNE.brake * brake * on / 4 * (wet > .05 ? .7 : 1) * smooth(0, 4, av) * dt, sp = Math.hypot(v.x, v.z), keep = 1 - Math.min(x, sp) / Math.max(sp, .01); v.x *= keep; v.z *= keep; if (av > 7) slide = Math.max(slide, brake * .45); }
-    this.on = on; this.slide = slide; this.wet = wet; this.air = on ? 0 : this.air + dt;
+    this.on = on; this.slide = slide; this.wet = wet; this.oil = oil; this.air = on ? 0 : this.air + dt;
     // keeps the car pointing where it is steered, so a slide can be caught
     if (on > 1 && !dead) {
-      const yaw = w.dot(up), limit = 9.6 / Math.max(av, 4), go = clamp(-vf * Math.tan(this.steer) / (s.hub[2] - s.hub[3]), -limit, limit); w.addScaledVector(up, (go - yaw) * Math.min(1, dt * (this.help ? 5.5 : 3.6)) * on / 4);
+      const yaw = w.dot(up), limit = 9.6 / Math.max(av, 4), go = clamp(-vf * Math.tan(this.steer) / (s.hub[2] - s.hub[3]), -limit, limit); w.addScaledVector(up, (go - yaw) * Math.min(1, dt * (this.help ? 5.5 : 3.6)) * on / 4 * (1 - oil * (this.help === 2 ? .3 : .85)));
       side.set(1, 0, 0).applyQuaternion(q); const drift = Math.atan2(v.dot(side), Math.abs(vf) + 2); if (Math.abs(drift) > .5 && vf > 0) w.addScaledVector(up, (drift - Math.sign(drift) * .5) * dt * 7);
+      // up on two wheels: lean back, so a crest in a bend doesn't roll the car
+      if (on < 4 && up.y > .3) { t1.crossVectors(up, t2.set(0, 1, 0)); w.addScaledVector(t1, dt * 9); w.addScaledVector(fwd, -w.dot(fwd) * dt * 1.6); }
     } else if (!on && !dead) { t1.crossVectors(up, t2.set(0, 1, 0)); w.addScaledVector(t1, dt * 2.2); w.multiplyScalar(1 - dt * .9); }
 
     // the body against the ground
-    for (const c of this.corners) { r.copy(c).applyQuaternion(q); const x = p.x + r.x, z = p.z + r.z, d = p.y + r.y - W.height(x, z); if (d < 0) { W.normal(x, z, n); this.touch(r, n, .12, .45); p.addScaledVector(n, Math.min(-d * n.y, .4) * .12); } }
+    for (const c of this.corners) { r.copy(c).applyQuaternion(q); const x = p.x + r.x, z = p.z + r.z, d = p.y + r.y - W.height(x, z, p.y); if (d < 0) { W.normal(x, z, n, p.y); this.soft = up.y > .75 && n.y > .75 ? .5 : 1; this.touch(r, n, .12, .45); this.soft = 1; p.addScaledVector(n, Math.min(-d * n.y, .4) * .12); } }
     this.solid();
+    // every cone costs speed
+    { const n = W.bowl(p, fwd.x, fwd.z, s.box[0], s.box[3], v); if (n) { const k = (this.help === 2 ? .95 : .88) ** n; v.x *= k; v.z *= k; this.bowled += n; } }
+    // fire eats the car little by little
+    if (!this.shell.wreck && W.burns(p)) { if ((this.heat += dt) > .4) { this.heat = 0; const hit = { p: [0, .3, s.box[3] * .7], d: [0, -1, 0], v: 2.6, h: .1 * (this.shellHarm ?? 1), k: 1 + Math.floor(Math.random() * 1e6) }; hit.off = this.shell.take(hit); hit.wreck = this.shell.wreck; this.hits.push(hit); } } else this.heat = Math.max(0, this.heat - dt);
     const wl = w.length(); if (wl > 9) w.multiplyScalar(9 / wl); w.multiplyScalar(1 - dt * .12);
     p.addScaledVector(v, dt); dq.set(w.x * dt / 2, w.y * dt / 2, w.z * dt / 2, 0).multiply(q); q.set(q.x + dq.x, q.y + dq.y, q.z + dq.z, q.w + dq.w).normalize();
     // lying on its roof or side and going nowhere?
@@ -178,13 +186,15 @@ export class Car {
 export function assist(car, input, lv, s) {
   const W = car.world, L = W.L, v = car.speed, out = { ...input }; if (!lv || car.shell.dead) return out;
   // slow down for what is coming
-  let worst = 99; for (let d = 4; d < 14 + v * 2.1; d += 5) { const k = Math.abs(W.curve[Math.round(s + d) % L]); if (k > .008) worst = Math.min(worst, Math.sqrt((lv === 2 ? 6 : 8.6) / k + 2 * (lv === 2 ? 4.5 : 6) * d)); }
-  const k = W.cell(car.p.x, car.p.z), off = Math.abs(W.D[k]);
+  let worst = 99; for (let d = 4; d < 14 + v * 2.1; d += 5) { const k = Math.abs(W.bend[Math.round(s + d) % L]); if (k > .008) worst = Math.min(worst, Math.sqrt((lv === 2 ? 6 : 8.6) / k + 2 * (lv === 2 ? 4.5 : 6) * d)); }
+  // a ramp wants speed: no braking for it, and little drivers go straight at it
+  const hop = W.jumps.some(j => s > j.s - (j.canyon ? 95 : 45) && s < j.s + 25);
+  const k = W.cell(car.p.x, car.p.z), road = Math.abs(W.D[k]), off = road < 30 ? Math.abs(W.D[k] - W.lane[Math.max(0, W.S[k])]) : road;
   if (lv === 2) {
-    if (!out.brake) out.gas = Math.max(out.gas, .72);
+    if (hop) { out.gas = 1; out.brake = 0; worst = 99; } else if (!out.brake) out.gas = Math.max(out.gas, .72);
     // near the road the thumb only picks a lane, so a wandering thumb can't end in a tree
-    car.lane = (car.lane || 0) + (clamp(input.steer, -1, 1) * 2.7 - (car.lane || 0)) * .03; if (off > 7.5) worst = Math.min(worst, 17);
-    const near = off < 18, lane = near ? car.lane : 0, look = 7 + v * .62, t = W.spot(s + look, lane); car.forward(fwd);
+    car.lane = (car.lane || 0) + (clamp(input.steer, -1, 1) * (hop ? 1.2 : 2.7) - (car.lane || 0)) * .03; if (off > 7.5) worst = Math.min(worst, 17);
+    const near = off < 18, look = 7 + v * .62, way = W.lane[Math.round(s + look) % L], lane = (near ? car.lane * (1 - .75 * smooth(.5, 2.5, Math.abs(way))) : 0) + way, t = W.spot(s + look, lane); car.forward(fwd);
     let e = Math.atan2(t.x - car.p.x, t.z - car.p.z) - Math.atan2(fwd.x, fwd.z); e = Math.atan2(Math.sin(e), Math.cos(e));
     let auto = clamp(-e * (2 + v * .07), -1, 1);
     W.around(car.p.x + fwd.x * 9, car.p.z + fwd.z * 9, o => { const dx = o.x - car.p.x, dz = o.z - car.p.z, z = dx * fwd.x + dz * fwd.z, x = -dx * fwd.z + dz * fwd.x, gap = o.r + car.spec.box[0] + .8; if (z > 1 && z < 6 + v * .8 && Math.abs(x) < gap) auto = clamp(auto - Math.sign(x || 1) * (1 - Math.abs(x) / gap) * 1.4, -1, 1); });

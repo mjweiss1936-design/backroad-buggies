@@ -49,7 +49,7 @@ export const EASE = { k: 14, kr: 18, keep: 1, keepR: .3, pull: 1, late: .11 };
 export class Rival {
   constructor(slot, spec, view, world) { Object.assign(this, { slot, spec, view, world }); this.p = V().set(0, -50, 0); this.v = V(); this.q = Qt(); this.gq = Qt(); this.e = V(); this.ev = V(); this.r = V(); this.rv = V(); this.last = V(); this.vis = V(); this.s = null; this.pull = 0; this.kick = null; this.late = 0; this.shell = new Shell(spec); this.dist = -999; this.speed = 0; this.seen = 0; this.lag = 0; }
   hear(s, now) {
-    const old = this.s; if (old && ((s.t - old.t) | 0) <= 0) return; const first = !old || now - this.seen > 3000; s.rel = s.p.y - this.world.height(s.p.x, s.p.z);
+    const old = this.s; if (old && ((s.t - old.t) | 0) <= 0) return; const first = !old || now - this.seen > 3000; s.rel = s.p.y - this.world.height(s.p.x, s.p.z, s.p.y); if (s.rel > 3) s.flags &= ~FLAG.ground; // over the edge already
     if (first) this.pull = 0; else { // is it speeding up or braking? A sudden change is a crash, not a pedal.
       const gap = ((s.t - old.t) | 0) / 1000, a = (s.v.length() - old.v.length()) / Math.max(.02, gap); this.pull += ((Math.abs(a) < 20 ? a : 0) - this.pull) * .4;
       const k = this.kick; if (k && (((s.t - k.t) | 0) > k.wait || dv.copy(s.v).sub(old.v).dot(k.v) > k.v.lengthSq() * .4)) this.kick = null;
@@ -70,7 +70,7 @@ export class Rival {
   guess(now, out) {
     const s = this.s, t = this.ahead(now), a = s.w.y * t * .5, c = Math.cos(a), n = Math.sin(a), hold = s.flags & FLAG.wreck ? Math.max(0, 1 - t * 1.5) : 1, sp = s.v.length(), gain = sp > 3 ? clamp(this.pull * EASE.pull * t * .5 / sp, -.5, .5) : 0; dv.set(s.v.x * c + s.v.z * n, s.v.y, -s.v.x * n + s.v.z * c).multiplyScalar(1 + gain); out.copy(s.p).addScaledVector(dv, t * hold);
     if (this.kick) out.addScaledVector(this.kick.v, clamp((now - this.kick.t) / 1000, 0, .4));
-    const h = this.world.height(out.x, out.z); if (s.flags & FLAG.ground) out.y = h + s.rel; else out.y = Math.max(h + .25, out.y - G * t * t / 2); return out;
+    const h = this.world.height(out.x, out.z, out.y); if (s.flags & FLAG.ground) out.y = Math.max(h + s.rel, out.y - G * t * t / 2 - .3); else out.y = Math.max(h + .25, out.y - G * t * t / 2); return out; // the ground may end: then it flies
   }
   spin(now) { return turn(this.s.q, this.s.w, clamp(this.age(now), -.12, .25), this.gq); }
   // My car just hit it. Its own phone will say so soon; until then, show it being knocked away.

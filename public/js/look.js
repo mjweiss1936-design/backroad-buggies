@@ -11,11 +11,15 @@ const HAZE = [.70, .745, .80], GLOW = [1, .86, .66];
 const C = THREE.ShaderChunk;
 C.fog_pars_vertex = '#ifdef USE_FOG\nvarying vec3 vAir;\n#endif';
 C.fog_vertex = '#ifdef USE_FOG\nvAir = transpose(mat3(viewMatrix)) * mvPosition.xyz;\n#endif';
+// Banks of mist drift low over the far ground. The clock comes in as the fog's 'near' number, because every material already gets that.
 export const AIR = `
+uniform float fogNear;
 vec3 air(vec3 c, vec3 ray, float eye) {
   float d = length(ray); vec3 v = ray / max(d, .001);
   float y = eye - 22., low = exp(-max(y, -8.) * .03), k = v.y * .03 * d, thick = d * low * (abs(k) > .001 ? (1. - exp(-k)) / k : 1.);
   float f = 1. - exp(-max(0., d - 25.) * .0009 - thick * .0019);
+  vec2 at = cameraPosition.xz + ray.xz; float bank = sin(at.x * .0113 + fogNear * .031 + 1.7 * sin(at.y * .0071 - fogNear * .017)) * sin(at.y * .0127 - fogNear * .023 + 1.3 * sin(at.x * .0059));
+  f = 1. - (1. - f) * (1. - .46 * smoothstep(110., 480., d) * smoothstep(-.35, .75, bank) * exp(-max(eye + ray.y - 30., 0.) * .032));
   float g = pow(max(dot(v, ${S}), 0.), 5.);
   return mix(c, mix(${v3(HAZE)}, ${v3(GLOW)}, g * .85), clamp(f, 0., .97));
 }`;
