@@ -43,7 +43,7 @@ async def read_message(r):
 
 async def play(r, w, q):
     role, code, mid = q['role'], q['room'], q['id']
-    R = rooms.setdefault(code, {'socks': [], 'race': None, 'seats': {}})
+    R = rooms.setdefault(code, {'socks': [], 'race': None, 'seats': {}, 'map': None})
     me = Sock(w, role, mid); me.slot, me.info = -1, None
     live = lambda k=None: [s for s in R['socks'] if s.open and s is not me and (k is None or s.role == k)]
     now = lambda: int(time.time() * 1000)
@@ -64,7 +64,7 @@ async def play(r, w, q):
             for s in live('car'):
                 if s.id == mid: s.send(['refused', 4001]); s.close(4001)
             R['seats'] = {k: v for k, v in R['seats'].items() if v != slot}; R['seats'][mid] = slot; me.slot = slot
-    if ok: R['socks'].append(me); me.send(['hi', me.slot, now()]); me.send(['race', R['race']]); who()
+    if ok: R['socks'].append(me); me.send(['hi', me.slot, now()]); me.send(['map', R['map']]); me.send(['race', R['race']]); who()
     try:
         while me.open:
             op, data = await read_message(r)
@@ -82,6 +82,8 @@ async def play(r, w, q):
                 if not R['race'] and cars: set_race({'n': now(), 'start': now() + 7000, 'cars': cars, 'done': {}})
             elif a[0] == 'lobby':
                 if R['race']: set_race(None)
+            elif a[0] == 'map':
+                if not R['race'] and isinstance(a[1], str) and re.fullmatch('[a-z]{3,12}', a[1]) and a[1] != R['map']: R['map'] = a[1]; everyone(['map', a[1]])
             elif role != 'car': continue
             elif a[0] == 'me': me.info = a[1]; who()
             elif a[0] == 'done':

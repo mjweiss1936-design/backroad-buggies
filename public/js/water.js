@@ -3,6 +3,7 @@
 // map of how high and what colour everything is.
 import * as THREE from 'three';
 import { N, CELL, HALF, SIZE, SUN } from './world.js';
+import { MAP } from './maps.js';
 import { detail, uT, SKYCOL } from './look.js';
 import { maps } from './land.js';
 import { rng, clamp, lerp } from './util.js';
@@ -25,10 +26,12 @@ export function ripples() {
 /* ---- the mirror ---- */
 export const mirrorMap = w => w.mirror ||= Object.assign(new THREE.DataTexture(new Uint8Array(4), 1, 1, THREE.RGBAFormat), { needsUpdate: true });
 // called when the trees stand: colour and height of whatever is on top, every 3 metres, with ever coarser copies
+const GROUND = MAP.id === 'autumn' ? [[.67, .62], [.55, .57], [.31, .52]] : [0, 1, 2].map(c => ['g', 'r'].map(k => ((MAP.land[k + 1][c] + MAP.land[k + 2][c]) / 2) ** (1 / 2.2)));
 export function fillMirror(w) {
   const d = new Uint8Array(M * M * 4), cell = SIZE / M, code = h => clamp(Math.round((h - LOW) / SPAN * 255), 0, 255);
-  for (let j = 0; j < M; j++) for (let i = 0; i < M; i++) { const x = (i + .5) * cell - HALF, z = (j + .5) * cell - HALF, k = w.cell(x, z) * 4, rock = clamp((w.texB[k] / 255 - .25) * 3, 0, 1), sun = w.texA[k + 3] / 255, lit = .5 + .5 * sun, o = (j * M + i) * 4; [[.67, .62], [.55, .57], [.31, .52]].forEach(([g, r], c) => { d[o + c] = lerp(g, r, rock) * lit * (c === 2 ? 1.08 - .08 * sun : 1) * 255; }); d[o + 3] = code(w.height(x, z)); }
+  for (let j = 0; j < M; j++) for (let i = 0; i < M; i++) { const x = (i + .5) * cell - HALF, z = (j + .5) * cell - HALF, k = w.cell(x, z) * 4, rock = clamp((w.texB[k] / 255 - .25) * 3, 0, 1), sun = w.texA[k + 3] / 255, lit = .5 + .5 * sun, o = (j * M + i) * 4; GROUND.forEach(([g, r], c) => { d[o + c] = lerp(g, r, rock) * lit * (c === 2 ? 1.08 - .08 * sun : 1) * 255; }); d[o + 3] = code(w.height(x, z)); }
   const c = new THREE.Color(); for (const t of w.trees) { if (t.k === 3) continue; const r = [1.9, 3, 2][t.k] * t.s, top = w.height(t.x, t.z) + [9.6, 8.2, 9.4][t.k] * t.s, q = Math.ceil(r / cell), a = Math.floor((t.x + HALF) / cell), b = Math.floor((t.z + HALF) / cell), sun = w.texA[w.cell(t.x, t.z) * 4 + 3] / 255; c.copy(t.c).convertLinearToSRGB(); for (let j = -q; j <= q; j++) for (let i = -q; i <= q; i++) { if (a + i < 0 || b + j < 0 || a + i >= M || b + j >= M) continue; const e = Math.hypot((a + i + .5) * cell - HALF - t.x, (b + j + .5) * cell - HALF - t.z); if (e > r + .9) continue; const o = ((b + j) * M + a + i) * 4, h = code(top - e / r * 2.6 * t.s); if (h <= d[o + 3]) continue; const l = (.52 + .42 * sun) * 255; d[o] = c.r * l; d[o + 1] = c.g * l; d[o + 2] = c.b * l; d[o + 3] = h; } }
+  for (const o of w.houses) { const R = Math.hypot(o.hw, o.hd), h = code(o.y), q = c.set(MAP.walls[Math.floor(o.t * 97) % MAP.walls.length]).convertLinearToSRGB(); for (let x = o.x - R; x <= o.x + R; x += cell) for (let z = o.z - R; z <= o.z + R; z += cell) { if (w.into(o, x, z) > .8) continue; const k = (Math.floor((z + HALF) / cell) * M + Math.floor((x + HALF) / cell)) * 4; d[k] = q.r * 215; d[k + 1] = q.g * 215; d[k + 2] = q.b * 215; d[k + 3] = h; } }
   const mips = [{ data: d, width: M, height: M }]; for (let n = M / 2; n >= 1; n /= 2) { const s = mips[mips.length - 1], p = s.data, m = s.width, o = new Uint8Array(n * n * 4); for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { let hi = 0, sum = 0, wt = 0; const C = [0, 0, 0]; const four = [(j * 2 * m + i * 2) * 4, (j * 2 * m + i * 2 + 1) * 4, ((j * 2 + 1) * m + i * 2) * 4, ((j * 2 + 1) * m + i * 2 + 1) * 4], lo = Math.min(...four.map(k => p[k + 3])); for (const k of four) { const h = p[k + 3], q = Math.exp(Math.min(9, (h - lo) * .55)); hi = Math.max(hi, h); sum += h / 4; wt += q; for (let c = 0; c < 3; c++) C[c] += p[k + c] * q; } const k = (j * n + i) * 4; for (let c = 0; c < 3; c++) o[k + c] = C[c] / wt; o[k + 3] = lerp(sum, hi, .72); } mips.push({ data: o, width: n, height: n }); }
   const t = mirrorMap(w); t.dispose(); t.image = mips[0]; t.mipmaps = mips; t.generateMipmaps = false; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.needsUpdate = true;
 }
@@ -48,10 +51,25 @@ vec3 mirror(vec3 p, vec3 d, int steps) {
 const RINGS = 8, ring = { value: Array.from({ length: RINGS }, () => new THREE.Vector4(0, 0, -99, 0)) }; let turn = 0;
 export const splashRing = (x, z, s) => { ring.value[turn = (turn + 1) % RINGS].set(x, z, uT.value, s); };
 
-export function water(w, scene) {
-  const p = [], fl = [], i = [], add = (x, y, z, u, v, e) => { p.push(x, y, z); fl.push(u, v, e); return p.length / 3 - 1; };
+// the flat shapes of streams and ponds
+function sheets(w, add, i) {
   for (const st of w.streams) { let last = null, run = 0; for (let k = 0; k < st.p.length - 5; k++) { const [x, z] = st.p[k], a = st.p[Math.max(0, k - 2)], b = st.p[k + 2]; let tx = b[0] - a[0], tz = b[1] - a[1]; const n = Math.hypot(tx, tz); tx /= n; tz /= n; run += 2; const row = []; for (const s of [-1, -.5, 0, .5, 1]) { const o = s * (st.w + 3.2); row.push(add(x - tz * o, st.level[k], z + tx * o, o, run, 1)); } if (last) for (let j = 0; j < 4; j++) i.push(last[j], row[j], last[j + 1], last[j + 1], row[j], row[j + 1]); last = row; } }
   for (const q of w.ponds) { const c = add(q.x, q.level - .01, q.z, 0, 0, 0), ring = []; for (let k = 0; k < 28; k++) { const t = k / 28 * Math.PI * 2, r = q.r + 6; ring.push(add(q.x + Math.cos(t) * r, q.level - .01, q.z + Math.sin(t) * r, Math.cos(t) * r, Math.sin(t) * r, 0)); } ring.forEach((a, k) => i.push(c, ring[(k + 1) % 28], a)); }
+}
+// Rivers and pools of lava: a dark crust that drifts, with fire in the cracks.
+function lava(w, scene) {
+  const l = { streams: w.streams.filter(s => s.lava), ponds: w.ponds.filter(s => s.lava) }; if (!l.streams.length) return; const p = [], f = [], i = []; sheets(l, (x, y, z, u, v, e) => { p.push(x, y, z); f.push(u, v, e); return p.length / 3 - 1; }, i);
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('flow', new THREE.Float32BufferAttribute(f, 3)); g.setIndex(i);
+  const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ fog: true, side: THREE.DoubleSide, uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), tN: { value: detail() }, tW: { value: ripples() }, uT }, vertexShader: 'attribute vec3 flow; varying vec3 vF;\n#include <fog_pars_vertex>\nvoid main(){ vF = flow; vec4 mvPosition = viewMatrix * vec4(position, 1.); gl_Position = projectionMatrix * mvPosition;\n#include <fog_vertex>\n}', fragmentShader: `uniform sampler2D tN, tW; uniform float uT; varying vec3 vF;
+#include <fog_pars_fragment>
+void main(){ vec2 q = vF.xy + vec2(0., -uT * .8) * vF.z + (1. - vF.z) * vec2(sin(uT * .07), cos(uT * .09)) * 2.; vec4 n = texture2D(tN, q * .021), k = texture2D(tN, q * .075 + n.rg * .2); float crack = texture2D(tW, q * .035 + n.rg * .09).a, fine = texture2D(tW, q * .11 + k.rg * .06).a; float heat = smoothstep(.5, .95, crack) * .8 + smoothstep(.7, 1., fine) * .3 + smoothstep(.56, .74, n.r * .6 + k.r * .4) * .85; heat = clamp(heat * (.86 + .14 * sin(uT * 1.3 + n.r * 20.)), 0., 1.3);
+  vec3 c = mix(vec3(.09, .05, .045) + k.g * .06, vec3(.78, .13, .02), smoothstep(.05, .45, heat)); c = mix(c, vec3(1., .47, .06), smoothstep(.4, .8, heat)); c = mix(c, vec3(1., .86, .42), smoothstep(.85, 1.25, heat)); gl_FragColor = vec4(c, 1.); vec3 lit = c;
+#include <fog_fragment>
+  gl_FragColor.rgb = max(gl_FragColor.rgb, lit * .55 * heat); }` })); m.matrixAutoUpdate = false; scene.add(m);
+}
+export function water(w, scene) { lava(w, scene);
+  const p = [], fl = [], i = [], add = (x, y, z, u, v, e) => { p.push(x, y, z); fl.push(u, v, e); return p.length / 3 - 1; };
+  sheets({ streams: w.streams.filter(s => !s.lava), ponds: w.ponds.filter(s => !s.lava) }, add, i);
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('flow', new THREE.Float32BufferAttribute(fl, 3)); g.setIndex(i);
   // stones that stand in the water, so it can foam around them: 0 far away, 1 at the stone
   const { A, B, H } = maps(w), uniforms = { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), tA: { value: A }, tB: { value: B }, tH: { value: H }, tN: { value: detail() }, tW: { value: ripples() }, tM: { value: mirrorMap(w) }, uT, uRing: ring };
@@ -85,7 +103,7 @@ void main() {
 }
 // foam collars around stones in the water, with a tail downstream
 function collars(w, scene, u) {
-  const p = [], c = [], ix = []; for (const o of w.rocks) { let best = 9, at = null; for (const s of w.streams) for (let k = 2; k < s.p.length - 6; k++) { const d = Math.hypot(s.p[k][0] - o.x, s.p[k][1] - o.z); if (d < best && d < s.w + 2) { best = d; const a = s.p[k - 2], b = s.p[k + 2], l = Math.hypot(b[0] - a[0], b[1] - a[1]); at = [s.level[k], (b[0] - a[0]) / l, (b[1] - a[1]) / l]; } } if (!at || w.height(o.x, o.z) + o.s * .7 < at[0]) continue;
+  const p = [], c = [], ix = []; for (const o of w.rocks) { let best = 9, at = null; for (const s of w.streams) if (!s.lava) for (let k = 2; k < s.p.length - 6; k++) { const d = Math.hypot(s.p[k][0] - o.x, s.p[k][1] - o.z); if (d < best && d < s.w + 2) { best = d; const a = s.p[k - 2], b = s.p[k + 2], l = Math.hypot(b[0] - a[0], b[1] - a[1]); at = [s.level[k], (b[0] - a[0]) / l, (b[1] - a[1]) / l]; } } if (!at || w.height(o.x, o.z) + o.s * .7 < at[0]) continue;
     const [y, tx, tz] = at, r = o.s, b = p.length / 3; for (const [e, f] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { const across = e * r * 1.75, along = f < 0 ? -r * 1.5 : r * 1.5 + 1.8; p.push(o.x - tz * across + tx * along, y + .015, o.z + tx * across + tz * along); c.push(across / r, along / r, o.t * 9); } ix.push(b, b + 2, b + 1, b, b + 3, b + 2); }
   if (!ix.length) return; const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('at', new THREE.Float32BufferAttribute(c, 3)); g.setIndex(ix);
   const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ fog: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: u, vertexShader: 'attribute vec3 at; varying vec3 vK;\n#include <fog_pars_vertex>\nvoid main(){ vK = at; vec4 mvPosition = viewMatrix * vec4(position, 1.); gl_Position = projectionMatrix * mvPosition;\n#include <fog_vertex>\n}', fragmentShader: 'uniform sampler2D tW, tN; uniform float uT; varying vec3 vK;\n#include <fog_pars_fragment>\nvoid main(){ vec2 k = vK.xy; float l = length(vec2(k.x, k.y > 0. ? k.y * .55 : k.y)), n = texture2D(tN, vec2(k.x * .13 + vK.z, k.y * .1 - uT * .16)).r - .5, f = texture2D(tW, vec2(k.x * .22 + vK.z, k.y * .16 - uT * .3)).a; float a = smoothstep(1.45, 1., l + n * .5) * smoothstep(.55, .95, l + n * .3) * (.25 + .75 * f) * (k.y < 0. ? .85 : 1. - k.y * .22); if (a < .02) discard; gl_FragColor = vec4(.84, .88, .88, a * .8);\n#include <fog_fragment>\n}' })); m.renderOrder = 2; m.matrixAutoUpdate = false; scene.add(m);

@@ -7,6 +7,7 @@
 // ["go"] ["lobby"]    start a race, or put it away              -> ["race", race or null]
 // ["done", n, ms, best]  I finished race n                      -> ["race", race]
 // ["x", anything]     crashes and other rare things             -> ["x", place, anything]
+// ["map", id]         race on another map, between races      -> ["map", id]. Null at first: the first phone in says which.
 //
 // tools/dev_server.py speaks the same protocol for testing on one computer.
 
@@ -28,8 +29,8 @@ export default {
 
 export class Room {
   constructor(state) {
-    this.state = state; this.race = null; this.seats = {};
-    state.blockConcurrencyWhile(async () => { this.race = await state.storage.get('race') || null; this.seats = await state.storage.get('seats') || {}; });
+    this.state = state; this.race = null; this.seats = {}; this.map = null;
+    state.blockConcurrencyWhile(async () => { this.race = await state.storage.get('race') || null; this.seats = await state.storage.get('seats') || {}; this.map = await state.storage.get('map') || null; });
   }
   open(role, except) { return this.state.getWebSockets(role).filter(w => w !== except && w.readyState === 1); }
   of(ws) { return ws.deserializeAttachment() || {}; }
@@ -54,7 +55,7 @@ export class Room {
       this.seats[id] = slot; this.state.storage.put('seats', this.seats);
     }
     server.serializeAttachment({ role, id, slot });
-    this.send(server, ['hi', slot, Date.now()]); this.send(server, ['race', this.race]); this.who();
+    this.send(server, ['hi', slot, Date.now()]); this.send(server, ['map', this.map]); this.send(server, ['race', this.race]); this.who();
     return reply;
   }
   webSocketMessage(ws, m) {
@@ -68,6 +69,7 @@ export class Room {
     if (a[0] === 't') this.send(ws, ['t', a[1], Date.now()]);
     else if (a[0] === 'go') { const cars = this.open('car').map(w => this.of(w)).filter(c => c.info).map(c => c.slot).sort((x, y) => x - y); if (!this.race && cars.length) this.setRace({ n: Date.now(), start: Date.now() + LEAD, cars, done: {} }); }
     else if (a[0] === 'lobby') { if (this.race) this.setRace(null); }
+    else if (a[0] === 'map') { if (!this.race && typeof a[1] === 'string' && /^[a-z]{3,12}$/.test(a[1]) && a[1] !== this.map) { this.map = a[1]; this.state.storage.put('map', a[1]); this.all(['map', a[1]]); } }
     else if (me.role !== 'car') return;
     else if (a[0] === 'me' && a[1] && typeof a[1] === 'object') { ws.serializeAttachment({ ...me, info: a[1] }); this.who(); }
     else if (a[0] === 'done') { const r = this.race; if (r && r.n === a[1] && r.cars.includes(me.slot) && !r.done[me.slot]) { r.done[me.slot] = [+a[2] || 0, +a[3] || 0, Date.now()]; this.setRace(r); } }
@@ -76,5 +78,5 @@ export class Room {
   webSocketClose(ws, code) { this.gone(ws); try { ws.close(code === 1005 || code === 1006 ? 1000 : code); } catch {} }
   webSocketError(ws) { this.gone(ws); }
   // the last one out clears the room
-  gone(ws) { this.who(ws); if (!this.open(undefined, ws).length) { this.race = null; this.seats = {}; this.state.storage.deleteAll(); } }
+  gone(ws) { this.who(ws); if (!this.open(undefined, ws).length) { this.race = null; this.seats = {}; this.map = null; this.state.storage.deleteAll(); } }
 }

@@ -1,0 +1,7 @@
+// For drive.html: tour() drives every car around this map, over the main roads and over the side roads, and lists what went wrong.
+window.tour = () => { const out = [], t0 = performance.now(), one = (n, ci, help, o) => { const r = lap(ci, help, o); out.push(`${n} ${r.car} ${r.t}s ${r.kmh}km/h w${r.wrecks} r${r.resets} o${r.over} off${r.off}${r.cues ? ' cues' + r.cues : ''}${r.where?.length ? ' ' + JSON.stringify(r.where) : ''}${r.broken ? ' BROKEN' : ''}`); };
+  for (const [n, pick] of [['main', [0, 0, 0]], ['side', [1, 1, 1]]]) for (let ci = 0; ci < 4; ci++) { one('big ' + n, ci, 0, { pick }); one('little ' + n, ci, 1, { pick }); }
+  one('wander', 1, 1, { wob: 1 }); one('wander side', 1, 1, { wob: 1, pick: [1, 1, 1] }); one('sleepy', 1, 1, { nudge: 0 }); out.push(Math.round(performance.now() - t0) + ' ms'); return out.join('\n'); };
+
+// forks(): seconds from the split to where the roads meet again, on the main road and on the side road, for each fork
+window.forks = () => W.forks.map((f, n) => { const run = (side, help) => { let sum = 0, bad = 0; for (let ci = 0; ci < 4; ci++) { const r = lap(ci, help, { pick: { [n]: side }, from: f.a - 60, to: f.b + 40 }); sum += r.t; bad += r.wrecks + r.over + r.resets; } return +(sum / 4).toFixed(1) + (bad ? ' (' + bad + ' bad)' : ''); }; return `${f.names.join(' / ')}  ${f.b - f.a} m / ${f.n} m  rough ${JSON.stringify(f.rough)}  big ${run(0, 0)} / ${run(1, 0)}  little ${run(0, 1)} / ${run(1, 1)}`; }).join('\n');

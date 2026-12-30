@@ -14,9 +14,8 @@ export const CARS = [
 export const BARS = ['Pickup', 'Top speed', 'Off road', 'Strength'];
 export const PAINTS = ['#a81d12', '#c9560c', '#d39a10', '#3f6b2c', '#176a8c', '#1d3580', '#54297a', '#e0508f', '#c9c5b8'];
 export const HELP = [
-  { id: 0, name: 'No help', icon: '', note: 'All yours. A wrecked car is replaced after 5 seconds.', harm: 1, swap: 5 },
-  { id: 1, name: 'Some help', icon: '🛟', note: 'Slows down for sharp corners. New car after 4 seconds.', harm: .7, swap: 4 },
-  { id: 2, name: 'Little driver', icon: '🧸', note: 'Drives by itself a bit, stays near the road, is a little faster, and a new car comes in 2 seconds.', harm: .4, swap: 2 },
+  { id: 0, name: 'Big driver', icon: '', note: 'All yours. A wrecked car is replaced after 5 seconds.', harm: 1, swap: 5 },
+  { id: 1, name: 'Little driver', icon: '🧸', note: 'The car follows the road. You steer around what is in the way, choose the road and dodge other cars. New car in 2 seconds.', harm: .4, swap: 2 },
 ];
 // Things that can come off a car, with where they sit [x, y, z] as parts of the body box, and how much they can take.
 export const PANELS = [
